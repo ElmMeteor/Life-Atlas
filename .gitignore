@@ -1,0 +1,49 @@
+# Independent development environment
+/environment/
+
+# Project dependencies
+node_modules/
+
+# Build output
+dist/
+dist-ssr/
+*.tsbuildinfo
+
+# Cache and temporary files
+.cache/
+.vite/
+temp/
+tmp/
+*.log
+
+# Environment variables and credentials
+.env
+.env.*
+!.env.example
+.npmrc
+*.pem
+*.key
+*.p12
+*.pfx
+
+# Personal data and local backups
+/private/
+/backups/
+/exports/
+/personal-data/
+*.zip
+
+# Test output
+coverage/
+test-results/
+playwright-report/
+
+# IDE settings
+.vscode/
+.idea/
+.vs/
+
+# OS generated files
+.DS_Store
+Thumbs.db
+Desktop.ini

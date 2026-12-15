@@ -1,0 +1,74 @@
+/* PoC-01B 布局保持不变；01C 只追加画布手势。 */
+.studio { max-width: 1180px; margin: 0 auto; padding: 28px 24px 48px; }
+.topbar { display: flex; justify-content: space-between; align-items: center; gap: 12px; margin-bottom: 24px; }
+.eyebrow { font-size: 11px; letter-spacing: 2px; color: #61756b; font-weight: 700; }
+h1 { font-size: 30px; margin: 8px 0 0; }
+.tag { font-size: 12px; color: #4a6258; background: #dce5dc; padding: 9px 12px; border-radius: 20px; white-space: nowrap; }
+.workspace { display: grid; grid-template-columns: minmax(0, 1.5fr) minmax(0, 1fr); gap: 22px; align-items: start; }
+.preview-panel, .controls { background: #fff; border: 1px solid #dce3de; border-radius: 16px; padding: 20px; min-width: 0; }
+.panel-head { display: flex; align-items: center; justify-content: space-between; gap: 8px; margin-bottom: 16px; }
+h2 { font-size: 18px; margin: 0; }
+.panel-head span, .muted { color: #69766e; font-size: 12px; line-height: 1.65; }
+.preview { width: 100%; min-width: 0; display: flex; justify-content: center; }
+.canvas-paper { max-width: 100%; box-shadow: 0 5px 22px #263c2c24; overflow: hidden; touch-action: none; }
+.controls { display: flex; flex-direction: column; gap: 14px; }
+.controls .panel-head { margin: 0; }
+label { display: block; font-size: 13px; font-weight: 600; color: #40594f; min-width: 0; }
+input:not([type=checkbox]):not([type=range]):not([type=file]), textarea, select { display: block; width: 100%; margin-top: 6px; border: 1px solid #d8e0d9; border-radius: 8px; padding: 9px 10px; color: #263c34; background: #fafbf9; }
+textarea { resize: vertical; }
+.two { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 10px; }
+button, .file-button { border: 0; background: #365c4e; color: #fff; border-radius: 9px; padding: 11px 10px; font-weight: 600; text-align: center; font-size: 13px; }
+.file-button { position: relative; cursor: pointer; background: #e2ebe3; color: #365c4e; }
+.file-button input { position: absolute; inset: 0; opacity: 0; width: 100%; cursor: pointer; }
+.file-button:focus-within { outline: 2px solid #487a6a; outline-offset: 2px; }
+.secondary { background: #eff3ef; color: #365c4e; }
+fieldset { margin: 0; padding: 0; border: 0; min-width: 0; }
+legend { font-size: 13px; font-weight: 600; margin-bottom: 8px; }
+.swatches { display: grid; grid-template-columns: repeat(4,minmax(0,1fr)); gap: 6px; }
+.swatch { border: 2px solid transparent; padding: 10px 3px; }
+.swatch.active { border-color: #54816e; }
+.inline { display: flex; align-items: center; gap: 6px; }
+input[type=checkbox], input[type=range] { accent-color: #365c4e; }
+input[type=range] { display: block; width: 100%; margin: 8px 0 0; }
+.value { float: right; font-weight: 400; }
+.status { margin: 0; background: #edf3ee; color: #365c4e; padding: 10px; border-radius: 8px; font-size: 12px; line-height: 1.6; }
+.controls .muted { margin: 0; }
+/* 两端共用同一画布和数据；桌面展示所有分组，手机只展开一个。 */
+.tool-content, .tool-group { display: flex; flex-direction: column; gap: 14px; min-width: 0; }
+.mobile-tools { display: none; }
+@media (max-width: 760px) {
+  .studio {
+    display: flex; flex-direction: column; gap: 8px;
+    height: 100vh; height: 100dvh; height: var(--visible-height, 100dvh);
+    padding: 8px 10px max(8px, env(safe-area-inset-bottom)); overflow: hidden;
+  }
+  .topbar { margin: 0; flex: none; gap: 6px; }
+  .eyebrow { display: none; }
+  h1 { font-size: 20px; margin: 0; }
+  .tag { font-size: 10px; padding: 6px 8px; }
+  .workspace { flex: 1; min-height: 0; grid-template-columns: minmax(0, 1fr); grid-template-rows: minmax(0, 1fr) minmax(0, auto); gap: 8px; align-items: stretch; }
+  .preview-panel { padding: 8px; display: flex; flex-direction: column; min-height: 0; overflow: hidden; }
+  .preview-panel .panel-head { margin-bottom: 6px; flex: none; }
+  h2 { font-size: 15px; }
+  .preview { flex: 1; min-height: 0; align-items: center; overflow: hidden; }
+  .canvas-paper { flex: none; touch-action: none; }
+  .preview-panel .muted, .controls > .muted, .controls > .panel-head { display: none; }
+  .controls { padding: 8px; gap: 6px; min-height: 0; max-height: min(43vh, 340px); max-height: min(calc(var(--visible-height, 100dvh) * 0.43), 340px); overflow: hidden; }
+  .tool-content { overflow-y: auto; overscroll-behavior: contain; min-height: 0; flex: 1 1 auto; padding: 2px; }
+  .tool-group { gap: 8px; }
+  .tool-group[data-active="false"] { display: none; }
+  .mobile-tools { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 5px; flex: none; }
+  .mobile-tools button, .tool-group button, .file-button, .inline { min-height: 44px; }
+  .tool-active { background: #365c4e; color: #fff; }
+  input:not([type=checkbox]):not([type=range]):not([type=file]), textarea, select { font-size: 16px; min-height: 44px; padding: 8px; margin-top: 4px; }
+  textarea { resize: none; }
+  input[type=range] { height: 28px; margin-top: 0; }
+  .status { flex: none; padding: 5px 8px; font-size: 11px; line-height: 1.35; max-height: 3em; overflow-y: auto; }
+}
+/* 键盘弹出或小屏横屏时优先保留操作空间；仅工具面板滚动。 */
+@media (max-width: 760px) and (max-height: 550px) {
+  .studio { padding-top: 4px; gap: 4px; }
+  .workspace { gap: 4px; }
+  .controls { max-height: 52vh; max-height: calc(var(--visible-height, 100dvh) * 0.52); }
+  .status { display: none; }
+}
