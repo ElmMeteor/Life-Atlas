@@ -1,0 +1,37 @@
+/* PoC-01E：仅新增独立的导出预览窗口，不改变编辑器布局。 */
+.export-preview-dialog {
+  box-sizing: border-box;
+  width: min(560px, calc(100% - 24px));
+  max-height: calc(100% - 24px);
+  max-height: calc(100dvh - 24px);
+  padding: 0;
+  border: 1px solid #dce3de;
+  border-radius: 14px;
+  background: #fff;
+  color: #263c34;
+  overflow: auto;
+  overscroll-behavior: contain;
+}
+.export-preview-dialog::backdrop { background: #17251fc2; }
+.export-preview-content { display: flex; flex-direction: column; gap: 10px; padding: 14px; }
+.export-preview-header { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
+.export-preview-meta, .export-preview-hint, .export-preview-message { margin: 0; font-size: 13px; line-height: 1.5; }
+.export-preview-meta { color: #69766e; }
+.export-preview-image {
+  display: block;
+  width: auto;
+  max-width: 100%;
+  height: auto;
+  max-height: 48vh;
+  max-height: 48dvh;
+  object-fit: contain;
+  align-self: center;
+  touch-action: auto;
+  -webkit-touch-callout: default;
+  user-select: auto;
+}
+.export-preview-actions { display: grid; gap: 8px; }
+.export-preview-actions button, .export-preview-header button, .export-download { min-height: 44px; }
+.export-download { box-sizing: border-box; display: flex; justify-content: center; align-items: center; padding: 10px; border-radius: 9px; background: #eff3ef; color: #365c4e; font-size: 13px; font-weight: 600; text-decoration: none; }
+.export-preview-message { background: #edf3ee; padding: 8px; border-radius: 8px; overflow-wrap: anywhere; }
+.export-preview-actions button:disabled, .export-preview-header button:disabled { opacity: .6; }

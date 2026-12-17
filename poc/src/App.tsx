@@ -4,6 +4,8 @@ import type Konva from 'konva'
 import { Stage, Layer, Group, Rect, Text, Image as CanvasImage } from 'react-konva'
 import { hitsPhoto, movePhoto, pinchZoom, pointerDistance } from './photoGesture'
 import type { Point, Pose } from './photoGesture'
+import { ExportPreview } from './ExportPreview'
+import type { ExportResult } from './ExportPreview'
 import './App.css'
 
 // PoC: logical canvas size is independent of the preview window.
@@ -66,6 +68,14 @@ function App() {
   const [ratio, setRatio] = useState(2)
   const [status, setStatus] = useState('请导入一张本地照片。')
   const [busy, setBusy] = useState(false)
+  const [exportResult, setExportResult] = useState<ExportResult | null>(null)
+
+  // 关闭预览或离开页面时释放图片 URL；编辑数据不受影响。
+  useEffect(() => {
+    return () => {
+      if (exportResult) URL.revokeObjectURL(exportResult.url)
+    }
+  }, [exportResult])
   const [loading, setLoading] = useState(false)
   const palette = PALETTES[paletteIndex]
 
@@ -222,15 +232,11 @@ function App() {
     try {
       const blob = await stage.toBlob({ mimeType, quality: 0.95, pixelRatio: ratio / scale })
       if (!blob || blob.size === 0 || blob.type !== mimeType) throw new Error('图片生成失败，请降低导出分辨率后重试。')
-      const url = URL.createObjectURL(blob)
-      const link = document.createElement('a')
-      link.href = url
-      link.download = `life-atlas-${Date.now()}.${mimeType === 'image/png' ? 'png' : 'jpg'}`
-      document.body.appendChild(link)
-      link.click()
-      link.remove()
-      window.setTimeout(() => URL.revokeObjectURL(url), 30000)
-      setStatus(`已生成 ${WIDTH * ratio} × ${HEIGHT * ratio} 图片，请检查浏览器下载结果。`)
+      // 先生成实际文件，再在独立的用户点击事件中调用系统分享。
+      const file = new File([blob], `life-atlas-${Date.now()}.${mimeType === 'image/png' ? 'png' : 'jpg'}`, { type: mimeType })
+      const url = URL.createObjectURL(file)
+      setExportResult({ file, url, width: WIDTH * ratio, height: HEIGHT * ratio })
+      setStatus('图片已生成。请在预览中选择保存或分享。')
     } catch (error) {
       setStatus(error instanceof Error ? error.message : '导出失败。')
     } finally {
@@ -241,8 +247,8 @@ function App() {
   return (
     <main className="studio" ref={studioRef}>
       <header className="topbar">
-        <div><span className="eyebrow">LIFE ATLAS / TECHNICAL PROTOTYPE 01D</span><h1>我的生活图鉴</h1></div>
-        <span className="tag">照片纪念卡 · PoC-01D</span>
+        <div><span className="eyebrow">LIFE ATLAS / TECHNICAL PROTOTYPE 01E</span><h1>我的生活图鉴</h1></div>
+        <span className="tag">照片纪念卡 · PoC-01E</span>
       </header>
       <div className="workspace">
         <section className="preview-panel" aria-label="作品预览">
@@ -309,6 +315,7 @@ function App() {
           </nav>
         </section>
       </div>
+      {exportResult && <ExportPreview result={exportResult} onDismiss={() => setExportResult(null)} />}
     </main>
   )
 }
