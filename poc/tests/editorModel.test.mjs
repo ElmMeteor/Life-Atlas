@@ -1,6 +1,6 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import { copyElement, hitElement, initialCenter, patchPose, photoSize, removeElement, reorderElement } from '../src/editorModel.ts'
+import { copyElement, focusOpacity, hitElement, initialCenter, isDoubleTap, isTapMovement, layerLabel, patchPose, photoSize, recoverCenter, removeElement, reorderElement, withFullOpacity } from '../src/editorModel.ts'
 import { movePhoto, pinchZoom } from '../src/photoGesture.ts'
 
 const item = (id, x = 100, y = 100) => ({ id, name: id, kind: 'text', text: id, x, y, width: 80, height: 60, zoom: 1, rotation: 0 })
@@ -64,4 +64,49 @@ test('移动只改变坐标；缩放不计算角度和中点', () => {
   assert.equal(pinchZoom(1, 100, { x: 30, y: 30 }, { x: 130, y: 30 }), 1)
   assert.equal(pinchZoom(1, 100, { x: 0, y: 0 }, { x: 0, y: 100 }), 1)
   assert.equal(pinchZoom(1, 100, { x: 0, y: 0 }, { x: 200, y: 0 }), 1.4)
+})
+
+test('双击要求同一目标、同类触点、合理时间和距离；拖动不计点击', () => {
+  const tap = { id: 'a', x: 10, y: 10, time: 100, pointerType: 'touch' }
+  assert.equal(isDoubleTap(tap, { ...tap, time: 300, x: 20 }), true)
+  assert.equal(isDoubleTap(tap, { ...tap, id: 'b', time: 300 }), false)
+  assert.equal(isDoubleTap(tap, { ...tap, time: 500 }), false)
+  assert.equal(isDoubleTap(tap, { ...tap, time: 300, x: 50 }), false)
+  assert.equal(isDoubleTap(tap, { ...tap, time: 300, pointerType: 'mouse' }), false)
+  assert.equal(isDoubleTap(null, tap), false)
+  assert.equal(isTapMovement(tap, { x: 14, y: 14 }), true)
+  assert.equal(isTapMovement(tap, { x: 30, y: 10 }), false)
+})
+test('图层名称不受原文件名长度和排序影响', () => {
+  const a = { ...item('element-1'), kind: 'photo', name: 'x'.repeat(1000) }
+  assert.equal(layerLabel(a), '照片 01')
+  assert.equal(layerLabel(item('element-12')), '文字 12')
+  assert.equal(layerLabel(copyElement(a, 'element-13')), '照片 13')
+})
+test('恢复中心只更新选中元素的位置，保留大小角度及顺序', () => {
+  const a = { ...item('a', 1000, -200), zoom: 0.35, rotation: 24 }
+  const b = item('b')
+  const next = recoverCenter([a, b], 'a', 560, 760)
+  assert.deepEqual(next[0], { ...a, x: 280, y: 380 })
+  assert.equal(next[1], b)
+  assert.equal(a.x, 1000)
+})
+test('非焦点元素淡化，普通模式及焦点元素不变', () => {
+  assert.equal(focusOpacity('a', 'a'), 1)
+  assert.equal(focusOpacity('b', 'a'), 0.3)
+  assert.equal(focusOpacity('b', null), 1)
+})
+test('同步导出始终恢复全部不透明度，成功或异常后预览均还原', () => {
+  const make = initial => {
+    let opacity = initial
+    return { opacity(value) { if (value !== undefined) opacity = value; return opacity } }
+  }
+  const nodes = [make(1), make(0.3)]
+  assert.equal(withFullOpacity(nodes, () => {
+    assert.deepEqual(nodes.map(node => node.opacity()), [1, 1])
+    return 'image'
+  }), 'image')
+  assert.deepEqual(nodes.map(node => node.opacity()), [1, 0.3])
+  assert.throws(() => withFullOpacity(nodes, () => { throw Error('模拟导出失败') }))
+  assert.deepEqual(nodes.map(node => node.opacity()), [1, 0.3])
 })

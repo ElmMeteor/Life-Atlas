@@ -4,8 +4,8 @@ import type Konva from 'konva'
 import { Stage, Layer, Group, Rect, Text, Image as CanvasImage } from 'react-konva'
 import { movePhoto, pinchZoom, pointerDistance } from './photoGesture'
 import type { Point, Pose } from './photoGesture'
-import { copyElement, hitElement, initialCenter, patchPose, photoSize, removeElement, reorderElement } from './editorModel'
-import type { EditorElement, OrderAction, PhotoElement, TextElement } from './editorModel'
+import { copyElement, focusOpacity, hitElement, initialCenter, isDoubleTap, isTapMovement, layerLabel, patchPose, photoSize, recoverCenter, removeElement, reorderElement, withFullOpacity } from './editorModel'
+import type { EditorElement, OrderAction, PhotoElement, Tap, TextElement } from './editorModel'
 import { ExportPreview } from './ExportPreview'
 import type { ExportResult } from './ExportPreview'
 import './App.css'
@@ -96,6 +96,10 @@ export default function MultiEditor() {
   const pinch = useRef<{ distance: number; zoom: number } | null>(null)
   const [elements, setElements] = useState<EditorElement[]>([])
   const [selectedId, setSelectedId] = useState<string | null>(null)
+  // 普通选中只用于选取对象；焦点 ID 跨多次手势保持不变。
+  const [focusId, setFocusId] = useState<string | null>(null)
+  const tapStart = useRef<(Point & { pointerId: number; id: string | null; time: number; pointerType: string; moved: boolean }) | null>(null)
+  const lastTap = useRef<Tap | null>(null)
   const [scale, setScale] = useState(1)
   const [tool, setTool] = useState<Tool>('photo')
   const [paletteIndex, setPaletteIndex] = useState(0)
@@ -107,6 +111,7 @@ export default function MultiEditor() {
   const palette = PALETTES[paletteIndex]
   const selected = elements.find(item => item.id === selectedId)
   const selectedIndex = elements.findIndex(item => item.id === selectedId)
+  const focused = selected !== undefined && selected.id === focusId
 
   useEffect(() => {
     return () => { if (exportResult) URL.revokeObjectURL(exportResult.url) }
@@ -144,17 +149,40 @@ export default function MultiEditor() {
     pointers.current.clear()
     target.current = null
     pinch.current = null
+    tapStart.current = null
+    lastTap.current = null
   }
 
   useEffect(() => {
-    const clearOnBlur = () => { pointers.current.clear(); target.current = null; pinch.current = null }
+    const clearOnBlur = () => {
+      pointers.current.clear()
+      target.current = null
+      pinch.current = null
+      tapStart.current = null
+      lastTap.current = null
+    }
     window.addEventListener('blur', clearOnBlur)
     return () => window.removeEventListener('blur', clearOnBlur)
   }, [])
 
+  // 图层列表或明确的进入编辑按钮可切换目标，画布手势不能切换焦点。
   function choose(id: string | null) {
     clearGesture()
     setSelectedId(id)
+    setFocusId(id)
+    if (id) setTool('layers')
+  }
+
+  function finishFocus() {
+    clearGesture()
+    setFocusId(null)
+  }
+
+  function restoreCenter() {
+    if (!selectedId) return
+    clearGesture()
+    setElements(old => recoverCenter(old, selectedId, WIDTH, HEIGHT))
+    setStatus('已将选中元素恢复至画布中心，大小、角度及层级保持不变。')
   }
 
   async function importPhotos(event: ChangeEvent<HTMLInputElement>) {
@@ -182,6 +210,7 @@ export default function MultiEditor() {
       if (loaded.length) {
         setElements(old => [...old, ...loaded])
         setSelectedId(loaded[loaded.length - 1].id)
+        setFocusId(null)
         setTool('layers')
       }
       setStatus('已导入 ' + loaded.length + ' 张照片' + (failed ? '，' + failed + ' 张读取失败（可尝试 JPG/PNG）' : '。'))
@@ -198,6 +227,7 @@ export default function MultiEditor() {
       ...initialCenter(elements.length), width: 280, height: 96, zoom: 1, rotation: 0 }
     setElements(old => [...old, item])
     setSelectedId(id)
+    setFocusId(id)
     setTool('layers')
     setStatus('已添加独立文字，请在图层工具中编辑。')
   }
@@ -232,6 +262,7 @@ export default function MultiEditor() {
     const copy = copyElement(selected, 'element-' + ++idSequence.current)
     setElements(old => [...old, copy])
     setSelectedId(copy.id)
+    setFocusId(copy.id)
     setStatus('已复制选中元素。')
   }
 
@@ -241,6 +272,7 @@ export default function MultiEditor() {
     const rest = removeElement(elements, selected.id)
     setElements(rest)
     setSelectedId(rest[Math.min(selectedIndex, rest.length - 1)]?.id ?? null)
+    setFocusId(null)
     setStatus('已删除选中元素。')
   }
 
@@ -252,6 +284,20 @@ export default function MultiEditor() {
 
   function startGesture(event: ReactPointerEvent<HTMLDivElement>) {
     if (importLock.current || exportLock.current || (event.pointerType === 'mouse' && event.button !== 0)) return
+    // 普通模式只识别单击/双击；移动、缩放前必须进入焦点编辑。
+    if (!focusId) {
+      if (!event.isPrimary || tapStart.current) {
+        tapStart.current = null
+        lastTap.current = null
+        return
+      }
+      const item = hitElement(elements, logicalPoint(event))
+      tapStart.current = { pointerId: event.pointerId, id: item?.id ?? null, time: event.timeStamp,
+        pointerType: event.pointerType, x: event.clientX, y: event.clientY, moved: false }
+      event.currentTarget.setPointerCapture(event.pointerId)
+      event.preventDefault()
+      return
+    }
     const points = pointers.current
     if (points.has(event.pointerId)) return
     if (event.pointerType === 'touch' && event.isPrimary && target.current?.type === 'touch') clearGesture()
@@ -259,9 +305,10 @@ export default function MultiEditor() {
     const p = logicalPoint(event)
     if (points.size === 0) {
       if (event.pointerType === 'touch' && !event.isPrimary) return
-      const item = hitElement(elements, p)
-      if (!item) { choose(null); return }
-      setSelectedId(item.id)
+      // 焦点模式直接使用固定 ID，不再做最上层命中测试。
+      // 可从画布任意位置开始手势，包括被其他元素遮挡或越界的目标。
+      const item = elements.find(element => element.id === focusId)
+      if (!item) return
       target.current = { id: item.id, pose: { x: item.x, y: item.y, zoom: item.zoom, rotation: item.rotation }, type: event.pointerType }
     } else if (event.pointerType !== 'touch' || target.current?.type !== 'touch') return
     event.currentTarget.setPointerCapture(event.pointerId)
@@ -274,6 +321,12 @@ export default function MultiEditor() {
   }
 
   function updateGesture(event: ReactPointerEvent<HTMLDivElement>) {
+    const tap = tapStart.current
+    if (tap?.pointerId === event.pointerId) {
+      if (!isTapMovement(tap, { x: event.clientX, y: event.clientY })) tap.moved = true
+      event.preventDefault()
+      return
+    }
     const points = pointers.current
     const active = target.current
     const before = points.get(event.pointerId)
@@ -294,8 +347,34 @@ export default function MultiEditor() {
   }
 
   function endGesture(event: ReactPointerEvent<HTMLDivElement>) {
+    const tap = tapStart.current
+    if (tap?.pointerId === event.pointerId) {
+      tapStart.current = null
+      const point = { x: event.clientX, y: event.clientY }
+      if (tap.moved || !isTapMovement(tap, point) || event.timeStamp - tap.time > 350) {
+        lastTap.current = null
+        return
+      }
+      const hit = hitElement(elements, logicalPoint(event))
+      if (!tap.id || hit?.id !== tap.id) {
+        setSelectedId(null)
+        lastTap.current = null
+        return
+      }
+      setSelectedId(tap.id)
+      const next: Tap = { ...point, id: tap.id, time: event.timeStamp, pointerType: tap.pointerType }
+      if (isDoubleTap(lastTap.current, next)) choose(tap.id)
+      else lastTap.current = next
+      event.preventDefault()
+      return
+    }
     if (!pointers.current.delete(event.pointerId)) return
     if (pointers.current.size === 0) clearGesture()
+  }
+
+  // 触点取消或意外丢失 capture 不计入双击；正常 pointerup 后的 lostcapture 不清除上次点击。
+  function cancelGesture(event: ReactPointerEvent<HTMLDivElement>) {
+    if (tapStart.current?.pointerId === event.pointerId || pointers.current.has(event.pointerId)) clearGesture()
   }
 
   async function exportImage(mimeType: 'image/png' | 'image/jpeg') {
@@ -305,8 +384,15 @@ export default function MultiEditor() {
     exportLock.current = true
     setBusy(true)
     try {
-      // 选中框是 DOM 覆盖层，不在 Konva Stage 内，因此不进入导出图片。
-      const blob = await stage.toBlob({ mimeType, quality: 0.95, pixelRatio: ratio / scale })
+      // 选中框是 DOM 覆盖层；淡化仅在同步生成画布期间恢复，之后立即还原。
+      const canvas = withFullOpacity(stage.find('.editable-element'), () => stage.toCanvas({ pixelRatio: ratio / scale }))
+      let blob: Blob | null
+      try {
+        blob = await new Promise<Blob | null>(resolve => canvas.toBlob(resolve, mimeType, 0.95))
+      } finally {
+        canvas.width = 0
+        canvas.height = 0
+      }
       if (!blob || blob.size === 0 || blob.type !== mimeType) throw new Error('图片生成失败，请降低分辨率后重试。')
       const file = new File([blob], 'life-atlas-' + Date.now() + (mimeType === 'image/png' ? '.png' : '.jpg'), { type: mimeType })
       if (isMobileExport()) {
@@ -327,8 +413,8 @@ export default function MultiEditor() {
   return (
     <main className="studio multi-studio" ref={studioRef}>
       <header className="topbar">
-        <div><span className="eyebrow">LIFE ATLAS / TECHNICAL PROTOTYPE 02</span><h1>我的生活图鉴</h1></div>
-        <span className="tag">多图层 · PoC-02</span>
+        <div><span className="eyebrow">LIFE ATLAS / TECHNICAL PROTOTYPE 02B</span><h1>我的生活图鉴</h1></div>
+        <span className="tag">多图层 · PoC-02B</span>
       </header>
       <div className="workspace">
         <section className="preview-panel" aria-label="作品预览">
@@ -336,14 +422,15 @@ export default function MultiEditor() {
           <div className="preview" ref={previewRef}>
             <div className="canvas-paper multi-canvas" style={{ width: WIDTH * scale, height: HEIGHT * scale }}
               onPointerDownCapture={startGesture} onPointerMoveCapture={updateGesture}
-              onPointerUpCapture={endGesture} onPointerCancelCapture={endGesture}
-              onLostPointerCapture={endGesture}>
+              onPointerUpCapture={endGesture} onPointerCancelCapture={cancelGesture}
+              onLostPointerCapture={cancelGesture}>
               <Stage ref={stageRef} width={WIDTH * scale} height={HEIGHT * scale} scaleX={scale} scaleY={scale}>
                 <Layer listening={false}><Rect width={WIDTH} height={HEIGHT} fill={palette.bg} /></Layer>
                 {/* 所有可编辑元素共用一个 Konva Layer，数组顺序就是画面叠放顺序。 */}
                 <Layer listening={false}>
                   {elements.map(item => (
-                    <Group key={item.id} x={item.x} y={item.y} offsetX={item.width / 2} offsetY={item.height / 2}
+                    <Group key={item.id} name="editable-element" opacity={focusOpacity(item.id, focusId)}
+                      x={item.x} y={item.y} offsetX={item.width / 2} offsetY={item.height / 2}
                       scaleX={item.zoom} scaleY={item.zoom} rotation={item.rotation}>
                       {item.kind === 'photo' ? <>
                         {item.frame && <Rect x={-6} y={-6} width={item.width + 12} height={item.height + 12} fill="#ffffff" />}
@@ -354,7 +441,7 @@ export default function MultiEditor() {
                   ))}
                 </Layer>
               </Stage>
-              {selected && <div className="multi-selection" aria-hidden="true" style={{
+              {selected && <div className={focused ? 'multi-selection multi-selection-focused' : 'multi-selection'} aria-hidden="true" style={{
                 left: selected.x * scale, top: selected.y * scale,
                 width: (selected.width + (selected.kind === 'photo' && selected.frame ? 12 : 0)) * selected.zoom * scale,
                 height: (selected.height + (selected.kind === 'photo' && selected.frame ? 12 : 0)) * selected.zoom * scale,
@@ -362,10 +449,15 @@ export default function MultiEditor() {
               }} />}
             </div>
           </div>
-          <p className="muted">单指或鼠标移动，双指只缩放，旋转用图层滑块。重叠元素可从图层列表选择。</p>
+          <p className="muted">双击元素或从图层列表选择进入焦点编辑；单指移动，双指缩放，旋转用滑块。点击完成退出焦点。</p>
         </section>
         <section className="controls" aria-label="编辑工具">
-          <div className="panel-head"><h2>编辑作品</h2><span>02</span></div>
+          <div className="panel-head"><h2>编辑作品</h2><span>02B</span></div>
+          <div className="multi-focus-bar">
+            <span>{focused && selected ? '正在编辑：' + layerLabel(selected) : selected ? '已选中：' + layerLabel(selected) : '双击元素进入焦点编辑'}</span>
+            {focused ? <button type="button" disabled={loading || busy} onClick={finishFocus}>完成编辑</button> :
+              <button type="button" className="secondary" disabled={!selected || loading || busy} onClick={() => choose(selectedId)}>进入编辑</button>}
+          </div>
           <fieldset className="tool-content" disabled={loading || busy}>
             <div className="tool-group" data-active={tool === 'photo'}>
               <label className="file-button">添加照片（可多选）<input type="file" accept="image/*" multiple onChange={importPhotos} /></label>
@@ -379,11 +471,12 @@ export default function MultiEditor() {
                 <select value={selectedId ?? ''} onChange={e => choose(e.target.value || null)}>
                   <option value="">未选择元素</option>
                   {[...elements].reverse().map(item => <option key={item.id} value={item.id}>
-                    {item.kind === 'photo' ? '照片' : '文字'} · {item.name} ({item.id})
+                    {layerLabel(item)}
                   </option>)}
                 </select>
               </label>
               {selected && <>
+                <button type="button" className="secondary" onClick={restoreCenter}>恢复至画布中心</button>
                 {selected.kind === 'text' && <label>文字内容<textarea rows={3} maxLength={180}
                   value={selected.text} onChange={e => changeText(e.target.value)} /></label>}
                 {selected.kind === 'photo' && <label className="inline"><input type="checkbox" checked={selected.frame}

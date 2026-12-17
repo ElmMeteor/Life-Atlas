@@ -5,3 +5,10 @@
 .multi-baseline { font-size: 12px; color: #365c4e; }
 .multi-studio .mobile-tools { grid-template-columns: repeat(5, minmax(0, 1fr)); }
 .multi-studio .tool-content { min-inline-size: 0; }
+/* 02B：仅焦点状态和防溢出样式，正式手机工具栏后续设计。 */
+.multi-studio .controls, .multi-studio .tool-group, .multi-studio label { min-width: 0; }
+.multi-studio select { min-width: 0; max-width: 100%; width: 100%; }
+.multi-selection-focused { border-style: solid; }
+.multi-focus-bar { display: flex; align-items: center; justify-content: space-between; gap: 6px; min-height: 44px; flex: none; }
+.multi-focus-bar span { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 12px; font-weight: 600; }
+.multi-focus-bar button { min-height: 44px; flex: none; }
