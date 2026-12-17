@@ -1,0 +1,7 @@
+/* PoC-02：仅添加图层测试所需样式，既有单照片布局不改。 */
+.multi-canvas { position: relative; }
+.multi-selection { position: absolute; box-sizing: border-box; border: 2px dashed #3681cb; pointer-events: none; }
+.multi-studio .tool-group > .muted { margin: 0; }
+.multi-baseline { font-size: 12px; color: #365c4e; }
+.multi-studio .mobile-tools { grid-template-columns: repeat(5, minmax(0, 1fr)); }
+.multi-studio .tool-content { min-inline-size: 0; }
