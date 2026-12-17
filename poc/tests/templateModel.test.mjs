@@ -1,6 +1,6 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import { TEMPLATES, createTemplateDocument, fitText, estimateLines } from '../src/templateModel.ts'
+import { TEMPLATES, createTemplateDocument, fitText, estimateLines, localDate, validRecordDate, saveTemplateDraft, resetTemplateDraft } from '../src/templateModel.ts'
 const photos = Array.from({ length: 5 }, (_, i) => ({ id: 'asset-' + i, file: {}, image: { width: 4000, height: 3000 } }))
 const content = { title: '旅行记录', date: '2026.12.17', location: '福冈', body: '记录生活', photos }
 
@@ -58,4 +58,25 @@ test('生成元素的手动变换不污染内容，重新生成恢复模板', ()
   assert.equal(next.document.elements[0].zoom,1)
   assert.notEqual(next.document.elements[0].x,-100)
   assert.equal(next.document.elements[0].image,content.photos[0].image)
+})
+
+test('各模板独立保存并可单独复位，原数据不被修改', () => {
+  const a = createTemplateDocument(content, TEMPLATES[0]).document
+  const b = createTemplateDocument(content, TEMPLATES[1]).document
+  a.elements[0].zoom = 2
+  b.elements[0].rotation = 45
+  const first = saveTemplateDraft({}, 'postcard', a, 0)
+  const both = saveTemplateDraft(first, 'scrapbook', b, 1)
+  assert.equal(both.postcard.document.elements[0].zoom, 2)
+  assert.equal(both.scrapbook.document.elements[0].rotation, 45)
+  assert.equal(first.scrapbook, undefined)
+  const reset = resetTemplateDraft(both, 'postcard')
+  assert.equal(reset.postcard, undefined)
+  assert.equal(reset.scrapbook, both.scrapbook)
+  assert.equal(both.postcard.revision, 0)
+})
+test('日期合法性：真实日历、闰年、四位年份与空值', () => {
+  for (const date of ['', '0001-01-01', '2024-02-29', '2026-12-17', '9999-12-31']) assert.equal(validRecordDate(date), true)
+  for (const date of ['2025-02-29', '1900-02-29', '2026-04-31', '2026-13-01', '0000-01-01', 'hello', '2026.12.17', '10000-01-01']) assert.equal(validRecordDate(date), false)
+  assert.equal(localDate(new Date(2026, 11, 17, 13)), '2026-12-17')
 })

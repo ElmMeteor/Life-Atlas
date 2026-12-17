@@ -78,7 +78,7 @@ export function createTemplateDocument(content: RecordContent, template: Templat
   const count = Math.min(content.photos.length, template.photoLayouts.length)
   const slots = count ? template.photoLayouts[count - 1] : []
   const elements: EditorElement[] = slots.map((s, i) => photoElement(content.photos[i], s, i))
-  const values = { title: content.title, meta: [content.date, content.location].filter(Boolean).join('  /  '), body: content.body }
+  const values = { title: content.title, meta: [content.date.replaceAll('-', '.'), content.location].filter(Boolean).join('  /  '), body: content.body }
   const overflowFields: string[] = []
   for (const [i, s] of template.textSlots.entries()) {
     const value = values[s.field]
@@ -92,4 +92,31 @@ export function createTemplateDocument(content: RecordContent, template: Templat
   }
   const document: EditorDocument = { width: template.width, height: template.height, palette: template.palette, elements }
   return { document, usedPhotos: count, unusedPhotos: content.photos.length - count, overflowFields }
+}
+
+// 每个模板保留独立快照；内容版本变化时保留旧快照，避免静默丢失手动调整。
+export type TemplateDraft = { document: EditorDocument; revision: number }
+export type TemplateDrafts = Partial<Record<string, TemplateDraft>>
+export function saveTemplateDraft(drafts: TemplateDrafts, id: string, document: EditorDocument, revision: number): TemplateDrafts {
+  return { ...drafts, [id]: { document, revision } }
+}
+export function resetTemplateDraft(drafts: TemplateDrafts, id: string): TemplateDrafts {
+  const next = { ...drafts }
+  delete next[id]
+  return next
+}
+
+export function localDate(date = new Date()): string {
+  return String(date.getFullYear()).padStart(4, '0') + '-' +
+    String(date.getMonth() + 1).padStart(2, '0') + '-' + String(date.getDate()).padStart(2, '0')
+}
+
+// 日期可留空；只接受四位年份的真实公历日期，不限制历史或未来记录。
+export function validRecordDate(value: string): boolean {
+  if (value === '') return true
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(value)) return false
+  const [year, month, day] = value.split('-').map(Number)
+  if (year < 1 || month < 1 || month > 12 || day < 1) return false
+  const leap = year % 4 === 0 && (year % 100 !== 0 || year % 400 === 0)
+  return day <= [31, leap ? 29 : 28, 31, 30, 31, 30, 31, 31, 30, 31, 30, 31][month - 1]
 }

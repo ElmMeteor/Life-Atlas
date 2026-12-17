@@ -373,7 +373,7 @@ export default function MultiEditor({ initialDocument, onReturn }: Props) {
     <main className={focused ? 'studio multi-studio multi-focused' : 'studio multi-studio'} ref={studioRef}>
       <header className="topbar">
         <div><span className="eyebrow">LIFE ATLAS / TECHNICAL PROTOTYPE 02C</span><h1>我的生活图鉴</h1></div>
-        {onReturn && !focused ? <button type="button" disabled={loading || busy} onClick={() => onReturn({ width: WIDTH, height: HEIGHT, palette, elements })}>返回模板</button> : <span className="tag">{onReturn ? '模板自由调整 · PoC-03' : '多图层 · PoC-02C'}</span>}
+        {onReturn && !focused ? <button type="button" disabled={loading || busy} onClick={() => onReturn({ width: WIDTH, height: HEIGHT, palette, elements })}>保存并返回</button> : <span className="tag">{onReturn ? '模板自由调整 · PoC-03' : '多图层 · PoC-02C'}</span>}
       </header>
       <div className="workspace">
         <section className="preview-panel" aria-label="作品预览">
