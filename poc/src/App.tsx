@@ -274,8 +274,8 @@ function App() {
   return (
     <main className="studio" ref={studioRef}>
       <header className="topbar">
-        <div><span className="eyebrow">LIFE ATLAS / TECHNICAL PROTOTYPE 01E-R1</span><h1>我的生活图鉴</h1></div>
-        <span className="tag">照片纪念卡 · PoC-01E-R1</span>
+        <div><span className="eyebrow">LIFE ATLAS / TECHNICAL PROTOTYPE 01E-R2</span><h1>我的生活图鉴</h1></div>
+        <span className="tag">照片纪念卡 · PoC-01E-R2</span>
       </header>
       <div className="workspace">
         <section className="preview-panel" aria-label="作品预览">

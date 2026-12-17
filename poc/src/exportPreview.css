@@ -31,7 +31,6 @@
   user-select: auto;
 }
 .export-preview-actions { display: grid; gap: 8px; }
-.export-preview-actions button, .export-preview-header button, .export-download { min-height: 44px; }
-.export-download { box-sizing: border-box; display: flex; justify-content: center; align-items: center; padding: 10px; border-radius: 9px; background: #eff3ef; color: #365c4e; font-size: 13px; font-weight: 600; text-decoration: none; }
+.export-preview-actions button, .export-preview-header button { min-height: 44px; }
 .export-preview-message { background: #edf3ee; padding: 8px; border-radius: 8px; overflow-wrap: anywhere; }
 .export-preview-actions button:disabled, .export-preview-header button:disabled { opacity: .6; }

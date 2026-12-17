@@ -10,7 +10,7 @@ export type ExportResult = {
 
 type Props = { result: ExportResult; onDismiss: () => void }
 
-// 只检测实际文件，不将网页地址作为分享内容；异常时保留下载和长按路径。
+// 只检测实际文件，不将网页地址作为分享内容；异常时保留长按图片保存路径。
 function canShareImage(file: File): boolean {
   try {
     return typeof navigator.share === 'function' &&
@@ -36,7 +36,7 @@ export function ExportPreview({ result, onDismiss }: Props) {
   async function shareImage() {
     if (sharingRef.current) return
     if (!canShareImage(result.file)) {
-      setMessage('当前浏览器不支持文件分享。请长按图片或下载；建议在 Safari 中测试。')
+      setMessage('当前浏览器不支持文件分享。请长按图片保存到相册；必要时改用 Safari。')
       return
     }
     sharingRef.current = true
@@ -44,12 +44,12 @@ export function ExportPreview({ result, onDismiss }: Props) {
     try {
       await navigator.share({ files: [result.file] })
       // share 返回成功不等于已经保存到相册或发送给联系人。
-      setMessage('系统分享操作已返回，请在相册、文件或目标 APP 中确认结果。')
+      setMessage('系统分享操作已返回，请在相册或目标 APP 中确认结果。')
     } catch (error) {
       if (error instanceof DOMException && error.name === 'AbortError') {
         setMessage('分享已取消或未选择目标，图片仍可继续保存。')
       } else {
-        setMessage('系统分享未完成。请重试，或使用长按图片、下载文件方式。')
+        setMessage('系统分享未完成。请重试，或长按图片保存到相册。')
       }
     } finally {
       sharingRef.current = false
@@ -68,12 +68,10 @@ export function ExportPreview({ result, onDismiss }: Props) {
         <p className="export-preview-meta">{result.file.type === 'image/png' ? 'PNG' : 'JPG'} · 目标尺寸 {result.width} × {result.height} · {(result.file.size / 1024).toFixed(0)} KB</p>
         {/* 使用普通 img，使浏览器可以提供原生长按图片菜单；不套用编辑画布手势。 */}
         <img className="export-preview-image" src={result.url} alt="已生成的作品图片，可尝试长按保存" />
-        <p className="export-preview-hint">{supported ? '点击「保存／分享图片」打开系统菜单。保存到相册请选择「保存图像」或类似选项；分享请选择目标 APP。' : '当前浏览器未提供文件分享能力。请尝试长按上方图片保存，或使用下方下载按钮；必要时改用 Safari。'}</p>
-        <div className="export-preview-actions">
-          {supported && <button type="button" disabled={sharing} onClick={() => void shareImage()}>保存／分享图片</button>}
-          <a className="export-download" href={result.url} download={result.file.name}
-            onClick={() => setMessage('已请求下载。请在浏览器下载记录或「文件」APP 中确认。')}>下载图片文件</a>
-        </div>
+        <p className="export-preview-hint">{supported ? '长按图片可保存到相册，也可点击「保存／分享图片」，在系统菜单中保存图像或选择目标 APP。' : '当前浏览器未提供文件分享能力。请长按上方图片保存到相册；必要时改用 Safari。'}</p>
+        {supported && <div className="export-preview-actions">
+          <button type="button" disabled={sharing} onClick={() => void shareImage()}>保存／分享图片</button>
+        </div>}
         <p className="export-preview-message" role="status">{sharing ? '正在调用系统分享…' : message}</p>
       </div>
     </dialog>
