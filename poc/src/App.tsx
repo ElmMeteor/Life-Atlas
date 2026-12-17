@@ -224,6 +224,28 @@ function App() {
     height: PHOTO_H / cropScale,
   } : undefined
 
+  // 手机和平板保留预览与系统分享；桌面浏览器直接下载。
+  // 不使用屏幕宽度判断设备，避免窄窗口或触屏 Windows 误入手机流程。
+  function isMobileExport(): boolean {
+    return /Android|iPhone|iPad|iPod|Mobile/i.test(navigator.userAgent) ||
+      (navigator.platform === 'MacIntel' && navigator.maxTouchPoints > 1)
+  }
+
+  // 桌面端沿用原有下载方式，由浏览器决定保存位置。
+  function downloadImage(file: File) {
+    const url = URL.createObjectURL(file)
+    const link = document.createElement('a')
+    try {
+      link.href = url
+      link.download = file.name
+      document.body.appendChild(link)
+      link.click()
+    } finally {
+      link.remove()
+      window.setTimeout(() => URL.revokeObjectURL(url), 30000)
+    }
+  }
+
   // 直接从画布导出，不包含任何 APP 按钮或工具栏。
   async function exportImage(mimeType: 'image/png' | 'image/jpeg') {
     const stage = stageRef.current
@@ -232,11 +254,16 @@ function App() {
     try {
       const blob = await stage.toBlob({ mimeType, quality: 0.95, pixelRatio: ratio / scale })
       if (!blob || blob.size === 0 || blob.type !== mimeType) throw new Error('图片生成失败，请降低导出分辨率后重试。')
-      // 先生成实际文件，再在独立的用户点击事件中调用系统分享。
       const file = new File([blob], `life-atlas-${Date.now()}.${mimeType === 'image/png' ? 'png' : 'jpg'}`, { type: mimeType })
-      const url = URL.createObjectURL(file)
-      setExportResult({ file, url, width: WIDTH * ratio, height: HEIGHT * ratio })
-      setStatus('图片已生成。请在预览中选择保存或分享。')
+      if (isMobileExport()) {
+        // 先生成实际文件，再在独立的用户点击事件中调用系统分享。
+        const url = URL.createObjectURL(file)
+        setExportResult({ file, url, width: WIDTH * ratio, height: HEIGHT * ratio })
+        setStatus('图片已生成。请在预览中选择保存或分享。')
+      } else {
+        downloadImage(file)
+        setStatus(`已生成 ${WIDTH * ratio} × ${HEIGHT * ratio} 图片并请求下载，请检查浏览器下载结果。`)
+      }
     } catch (error) {
       setStatus(error instanceof Error ? error.message : '导出失败。')
     } finally {
@@ -247,8 +274,8 @@ function App() {
   return (
     <main className="studio" ref={studioRef}>
       <header className="topbar">
-        <div><span className="eyebrow">LIFE ATLAS / TECHNICAL PROTOTYPE 01E</span><h1>我的生活图鉴</h1></div>
-        <span className="tag">照片纪念卡 · PoC-01E</span>
+        <div><span className="eyebrow">LIFE ATLAS / TECHNICAL PROTOTYPE 01E-R1</span><h1>我的生活图鉴</h1></div>
+        <span className="tag">照片纪念卡 · PoC-01E-R1</span>
       </header>
       <div className="workspace">
         <section className="preview-panel" aria-label="作品预览">

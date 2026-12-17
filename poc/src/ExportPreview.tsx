@@ -68,12 +68,9 @@ export function ExportPreview({ result, onDismiss }: Props) {
         <p className="export-preview-meta">{result.file.type === 'image/png' ? 'PNG' : 'JPG'} · 目标尺寸 {result.width} × {result.height} · {(result.file.size / 1024).toFixed(0)} KB</p>
         {/* 使用普通 img，使浏览器可以提供原生长按图片菜单；不套用编辑画布手势。 */}
         <img className="export-preview-image" src={result.url} alt="已生成的作品图片，可尝试长按保存" />
-        <p className="export-preview-hint">{supported ? '保存到相册：打开系统菜单，选择「存储图像」或类似选项。分享时请选择目标 APP。' : '当前浏览器未提供文件分享能力。请尝试长按上方图片保存，或使用下方下载按钮；必要时改用 Safari。'}</p>
+        <p className="export-preview-hint">{supported ? '点击「保存／分享图片」打开系统菜单。保存到相册请选择「保存图像」或类似选项；分享请选择目标 APP。' : '当前浏览器未提供文件分享能力。请尝试长按上方图片保存，或使用下方下载按钮；必要时改用 Safari。'}</p>
         <div className="export-preview-actions">
-          {supported && <>
-            <button type="button" disabled={sharing} onClick={() => void shareImage()}>保存到相册（系统菜单）</button>
-            <button type="button" className="secondary" disabled={sharing} onClick={() => void shareImage()}>分享图片</button>
-          </>}
+          {supported && <button type="button" disabled={sharing} onClick={() => void shareImage()}>保存／分享图片</button>}
           <a className="export-download" href={result.url} download={result.file.name}
             onClick={() => setMessage('已请求下载。请在浏览器下载记录或「文件」APP 中确认。')}>下载图片文件</a>
         </div>
