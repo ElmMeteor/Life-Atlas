@@ -1,0 +1,95 @@
+// PoC-03：内容、模板定义、生成的编辑元素是独立数据。
+import type { EditorElement, TextElement, PhotoElement } from './editorModel.ts'
+
+export type Palette = { name: string; bg: string; fg: string }
+export type Asset = { id: string; file: File; image: HTMLImageElement | HTMLCanvasElement }
+export type RecordContent = { title: string; date: string; location: string; body: string; photos: Asset[] }
+export type EditorDocument = { width: number; height: number; palette: Palette; elements: EditorElement[] }
+type Box = { x: number; y: number; width: number; height: number }
+type PhotoSlot = Box & { rotation?: number; frame?: boolean }
+type TextSlot = Box & { field: 'title' | 'meta' | 'body'; size: number; min: number; bold?: boolean; align?: 'left' | 'center' | 'right' }
+export type Template = { id: string; name: string; description: string; width: number; height: number; palette: Palette; photoLayouts: PhotoSlot[][]; textSlots: TextSlot[] }
+
+const b = (x: number, y: number, width: number, height: number): Box => ({ x, y, width, height })
+const slot = (field: TextSlot['field'], x: number, y: number, w: number, h: number, size: number, min: number, bold = false, align: TextSlot['align'] = 'left'): TextSlot =>
+  ({ ...b(x, y, w, h), field, size, min, bold, align })
+
+// 网上常见的纪念卡、拼贴和杂志设计语言；独立实现，不包含第三方原图、字体或模板文件。
+export const TEMPLATES: Template[] = [
+  {
+    id: 'postcard', name: '留白纪念卡', description: '竖版 · 1 张主照片 · 极简留白', width: 560, height: 760,
+    palette: { name: '暖白', bg: '#f7f3e9', fg: '#344b41' },
+    photoLayouts: [[{ ...b(42, 124, 476, 382), frame: true }]],
+    textSlots: [slot('title', 36, 25, 488, 62, 40, 20, true, 'center'),
+      slot('meta', 36, 87, 488, 29, 16, 12, false, 'center'),
+      slot('body', 48, 532, 464, 185, 23, 13)],
+  },
+  {
+    id: 'scrapbook', name: '复古旅行手账', description: '正方形 · 1–4 张 · 错落拼贴', width: 640, height: 640,
+    palette: { name: '复古纸张', bg: '#e9dac2', fg: '#594234' },
+    photoLayouts: [
+      [{ ...b(102, 114, 436, 354), frame: true, rotation: -3 }],
+      [{ ...b(30, 133, 305, 285), frame: true, rotation: -6 }, { ...b(316, 183, 290, 278), frame: true, rotation: 5 }],
+      [{ ...b(24, 121, 306, 326), frame: true, rotation: -4 }, { ...b(352, 114, 248, 166), frame: true, rotation: 4 }, { ...b(350, 298, 254, 171), frame: true, rotation: -3 }],
+      [{ ...b(27, 119, 280, 164), frame: true, rotation: -4 }, { ...b(332, 123, 280, 164), frame: true, rotation: 4 }, { ...b(27, 300, 280, 164), frame: true, rotation: 3 }, { ...b(332, 304, 280, 164), frame: true, rotation: -3 }],
+    ],
+    textSlots: [slot('title', 34, 18, 572, 53, 37, 20, true),
+      slot('meta', 34, 73, 572, 29, 17, 12), slot('body', 34, 488, 572, 122, 22, 12)],
+  },
+  {
+    id: 'magazine', name: '周末杂志', description: '横版 · 1–2 张 · 双栏图文', width: 760, height: 560,
+    palette: { name: '杂志白', bg: '#f9f8f4', fg: '#23383e' },
+    photoLayouts: [[b(26, 122, 390, 397)], [b(26, 122, 390, 397), b(446, 356, 288, 163)]],
+    textSlots: [slot('title', 26, 18, 708, 65, 48, 24, true),
+      slot('meta', 26, 86, 708, 27, 18, 12), slot('body', 446, 122, 288, 225, 22, 12)],
+  },
+]
+
+// 保守估计中日韩字符与拉丁字符占宽，按可用行数逐级缩小；超量提示而不删除原文。
+// 浏览器实际字体可能不同，正式文字测量和分页留后续验证。
+export function estimateLines(text: string, width: number, size: number): number {
+  const capacity = Math.max(1, width / size)
+  let lines = 1
+  let used = 0
+  for (const char of text) {
+    if (char === '\n') { lines += 1; used = 0; continue }
+    const advance = /[\x00-\x7F]/.test(char) ? 0.65 : 1.08
+    if (used + advance > capacity && used > 0) { lines += 1; used = 0 }
+    used += advance
+  }
+  return lines
+}
+
+export function fitText(text: string, box: TextSlot): { size: number; overflow: boolean } {
+  for (let size = box.size; size >= box.min; size -= 1) {
+    if (estimateLines(text, box.width, size) * size * 1.22 <= box.height) return { size, overflow: false }
+  }
+  return { size: box.min, overflow: true }
+}
+
+function photoElement(asset: Asset, slot: PhotoSlot, index: number): PhotoElement {
+  const factor = Math.min(slot.width / asset.image.width, slot.height / asset.image.height)
+  return { id: 'element-' + (index + 1), name: '照片 ' + (index + 1), kind: 'photo', image: asset.image,
+    x: slot.x + slot.width / 2, y: slot.y + slot.height / 2, width: asset.image.width * factor,
+    height: asset.image.height * factor, zoom: 1, rotation: slot.rotation ?? 0, frame: slot.frame ?? false }
+}
+
+export function createTemplateDocument(content: RecordContent, template: Template) {
+  const count = Math.min(content.photos.length, template.photoLayouts.length)
+  const slots = count ? template.photoLayouts[count - 1] : []
+  const elements: EditorElement[] = slots.map((s, i) => photoElement(content.photos[i], s, i))
+  const values = { title: content.title, meta: [content.date, content.location].filter(Boolean).join('  /  '), body: content.body }
+  const overflowFields: string[] = []
+  for (const [i, s] of template.textSlots.entries()) {
+    const value = values[s.field]
+    if (!value.trim()) continue
+    const fit = fitText(value, s)
+    if (fit.overflow) overflowFields.push(s.field)
+    const item: TextElement = { id: 'element-' + (101 + i), kind: 'text', name: s.field, text: value,
+      x: s.x + s.width / 2, y: s.y + s.height / 2, width: s.width, height: s.height,
+      zoom: 1, rotation: 0, fontSize: fit.size, fontStyle: s.bold ? 'bold' : 'normal', align: s.align }
+    elements.push(item)
+  }
+  const document: EditorDocument = { width: template.width, height: template.height, palette: template.palette, elements }
+  return { document, usedPhotos: count, unusedPhotos: content.photos.length - count, overflowFields }
+}

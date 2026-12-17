@@ -4,7 +4,7 @@ import type { Point, Pose } from './photoGesture.ts'
 
 type BaseElement = Pose & { id: string; name: string; width: number; height: number }
 export type PhotoElement = BaseElement & { kind: 'photo'; image: HTMLImageElement | HTMLCanvasElement; frame: boolean }
-export type TextElement = BaseElement & { kind: 'text'; text: string }
+export type TextElement = BaseElement & { kind: 'text'; text: string; fontSize?: number; fontStyle?: string; align?: 'left' | 'center' | 'right'; color?: string }
 export type EditorElement = PhotoElement | TextElement
 export type OrderAction = 'up' | 'down' | 'top' | 'bottom'
 
@@ -32,7 +32,7 @@ export function patchPose(items: EditorElement[], id: string, patch: Partial<Pos
 
 // 复制仅创建新的元素实例；照片复用同一只读位图，不重复解码。
 export function copyElement(item: EditorElement, id: string): EditorElement {
-  return { ...item, id, name: item.name + ' 副本', x: Math.min(520, item.x + 20), y: Math.min(720, item.y + 20) }
+  return { ...item, id, name: item.name + ' 副本', x: item.x + 20, y: item.y + 20 }
 }
 
 export function removeElement(items: EditorElement[], id: string): EditorElement[] {

@@ -1,19 +1,19 @@
 import { useEffect, useRef, useState } from 'react'
 import type { ChangeEvent, PointerEvent as ReactPointerEvent } from 'react'
 import type Konva from 'konva'
-import { Stage, Layer, Group, Rect, Text, Image as CanvasImage } from 'react-konva'
+import { Stage } from 'react-konva'
 import { movePhoto, pointerDistance } from './photoGesture'
 import type { Point, Pose } from './photoGesture'
-import { copyElement, focusOpacity, freePinchZoom, hitElement, initialCenter, isDoubleTap, isTapMovement, layerLabel, normalizeRotation, patchPose, photoSize, recoverCenter, removeElement, reorderElement, safeZoom, withFullOpacity } from './editorModel'
+import { copyElement, freePinchZoom, hitElement, initialCenter, isDoubleTap, isTapMovement, layerLabel, normalizeRotation, patchPose, photoSize, recoverCenter, removeElement, reorderElement, safeZoom, withFullOpacity } from './editorModel'
 import type { EditorElement, OrderAction, PhotoElement, Tap, TextElement } from './editorModel'
 import { ExportPreview } from './ExportPreview'
 import type { ExportResult } from './ExportPreview'
 import './App.css'
 import './multiEditor.css'
+import { loadPhoto, isMobileExport, downloadImage } from './imageIO'
+import { Artwork } from './Artwork'
+import type { EditorDocument } from './templateModel'
 
-const WIDTH = 560
-const HEIGHT = 760
-const FONT = 'Arial, Microsoft YaHei, sans-serif'
 const PALETTES = [
   { name: '暖白', bg: '#f8f4ea', fg: '#303d36' },
   { name: '复古', bg: '#e8d7b7', fg: '#543b28' },
@@ -29,72 +29,25 @@ const TOOLS = [
 ] as const
 type Tool = (typeof TOOLS)[number]['id']
 
-// PoC 内存策略：长边最多 2048 像素的工作位图，原始文件不被修改。
-// 自由放大不增加工作位图像素，过度放大可能模糊；原始素材保真与持久化后续验证。
-function loadPhoto(file: File): Promise<HTMLImageElement | HTMLCanvasElement> {
-  return new Promise((resolve, reject) => {
-    const url = URL.createObjectURL(file)
-    const image = new window.Image()
-    image.onload = () => {
-      try {
-        const w = image.naturalWidth
-        const h = image.naturalHeight
-        if (!w || !h) throw new Error('图片尺寸无效')
-        const factor = Math.min(1, 2048 / Math.max(w, h))
-        if (factor === 1) {
-          resolve(image)
-        } else {
-          const canvas = document.createElement('canvas')
-          canvas.width = Math.max(1, Math.round(w * factor))
-          canvas.height = Math.max(1, Math.round(h * factor))
-          const ctx = canvas.getContext('2d')
-          if (!ctx) throw new Error('无法分配图片画布')
-          ctx.drawImage(image, 0, 0, canvas.width, canvas.height)
-          resolve(canvas)
-        }
-      } catch (error) {
-        reject(error)
-      } finally {
-        URL.revokeObjectURL(url)
-      }
-    }
-    image.onerror = () => { URL.revokeObjectURL(url); reject(new Error('图片无法读取')) }
-    image.src = url
-  })
-}
-
-// 与 01E-R2 一致：手机和平板预览，桌面直接下载。
-function isMobileExport(): boolean {
-  return /Android|iPhone|iPad|iPod|Mobile/i.test(navigator.userAgent) ||
-    (navigator.platform === 'MacIntel' && navigator.maxTouchPoints > 1)
-}
-
-function downloadImage(file: File) {
-  const url = URL.createObjectURL(file)
-  const link = document.createElement('a')
-  try {
-    link.href = url
-    link.download = file.name
-    document.body.appendChild(link)
-    link.click()
-  } finally {
-    link.remove()
-    window.setTimeout(() => URL.revokeObjectURL(url), 30000)
+type Props = { initialDocument?: EditorDocument; onReturn?: (draft: EditorDocument) => void }
+export default function MultiEditor({ initialDocument, onReturn }: Props) {
+  const WIDTH = initialDocument?.width ?? 560
+  const HEIGHT = initialDocument?.height ?? 760
+  const centerFor = (index: number) => {
+    const p = initialCenter(index)
+    return { x: p.x * WIDTH / 560, y: p.y * HEIGHT / 760 }
   }
-}
-
-export default function MultiEditor() {
   const studioRef = useRef<HTMLElement>(null)
   const stageRef = useRef<Konva.Stage>(null)
   const previewRef = useRef<HTMLDivElement>(null)
-  const idSequence = useRef(0)
+  const idSequence = useRef(initialDocument ? Math.max(0, ...initialDocument.elements.map(item => Number(item.id.replace(/^element-/, '')) || 0)) : 0)
   const importLock = useRef(false)
   const exportLock = useRef(false)
   // 一次手势绑定一个稳定的元素 ID，不因触点经过其他元素而改变目标。
   const pointers = useRef(new Map<number, Point>())
   const target = useRef<{ id: string; pose: Pose; type: string } | null>(null)
   const pinch = useRef<{ distance: number; zoom: number } | null>(null)
-  const [elements, setElements] = useState<EditorElement[]>([])
+  const [elements, setElements] = useState<EditorElement[]>(() => initialDocument?.elements ?? [])
   const [selectedId, setSelectedId] = useState<string | null>(null)
   // 普通选中只用于选取对象；焦点 ID 跨多次手势保持不变。
   const [focusId, setFocusId] = useState<string | null>(null)
@@ -102,13 +55,13 @@ export default function MultiEditor() {
   const lastTap = useRef<Tap | null>(null)
   const [scale, setScale] = useState(1)
   const [tool, setTool] = useState<Tool>('photo')
-  const [paletteIndex, setPaletteIndex] = useState(0)
+  const [paletteIndex, setPaletteIndex] = useState(initialDocument ? -1 : 0)
   const [ratio, setRatio] = useState(2)
   const [loading, setLoading] = useState(false)
   const [busy, setBusy] = useState(false)
   const [status, setStatus] = useState('请选择多张照片，或添加独立文字。')
   const [exportResult, setExportResult] = useState<ExportResult | null>(null)
-  const palette = PALETTES[paletteIndex]
+  const palette = paletteIndex === -1 && initialDocument ? initialDocument.palette : PALETTES[paletteIndex]
   const selected = elements.find(item => item.id === selectedId)
   const selectedIndex = elements.findIndex(item => item.id === selectedId)
   const focused = selected !== undefined && selected.id === focusId
@@ -131,7 +84,7 @@ export default function MultiEditor() {
     narrow.addEventListener('change', fit)
     fit()
     return () => { observer.disconnect(); narrow.removeEventListener('change', fit) }
-  }, [])
+  }, [WIDTH, HEIGHT])
 
   useEffect(() => {
     const el = studioRef.current
@@ -203,7 +156,7 @@ export default function MultiEditor() {
           const size = photoSize(image.width, image.height)
           const id = 'element-' + ++idSequence.current
           loaded.push({ id, kind: 'photo', name: file.name, image, frame: true, ...size,
-            ...initialCenter(elements.length + loaded.length), zoom: 1, rotation: 0 })
+            ...centerFor(elements.length + loaded.length), zoom: 1, rotation: 0 })
         } catch {
           failed += 1
         }
@@ -226,7 +179,7 @@ export default function MultiEditor() {
     clearGesture()
     const id = 'element-' + ++idSequence.current
     const item: TextElement = { id, kind: 'text', name: '文字 ' + idSequence.current, text: '请输入文字',
-      ...initialCenter(elements.length), width: 280, height: 96, zoom: 1, rotation: 0 }
+      ...centerFor(elements.length), width: 280, height: 96, zoom: 1, rotation: 0 }
     setElements(old => [...old, item])
     setSelectedId(id)
     setFocusId(id)
@@ -420,7 +373,7 @@ export default function MultiEditor() {
     <main className={focused ? 'studio multi-studio multi-focused' : 'studio multi-studio'} ref={studioRef}>
       <header className="topbar">
         <div><span className="eyebrow">LIFE ATLAS / TECHNICAL PROTOTYPE 02C</span><h1>我的生活图鉴</h1></div>
-        <span className="tag">多图层 · PoC-02C</span>
+        {onReturn && !focused ? <button type="button" disabled={loading || busy} onClick={() => onReturn({ width: WIDTH, height: HEIGHT, palette, elements })}>返回模板</button> : <span className="tag">{onReturn ? '模板自由调整 · PoC-03' : '多图层 · PoC-02C'}</span>}
       </header>
       <div className="workspace">
         <section className="preview-panel" aria-label="作品预览">
@@ -431,21 +384,7 @@ export default function MultiEditor() {
               onPointerUpCapture={endGesture} onPointerCancelCapture={cancelGesture}
               onLostPointerCapture={cancelGesture}>
               <Stage ref={stageRef} width={WIDTH * scale} height={HEIGHT * scale} scaleX={scale} scaleY={scale}>
-                <Layer listening={false}><Rect width={WIDTH} height={HEIGHT} fill={palette.bg} /></Layer>
-                {/* 所有可编辑元素共用一个 Konva Layer，数组顺序就是画面叠放顺序。 */}
-                <Layer listening={false}>
-                  {elements.map(item => (
-                    <Group key={item.id} name="editable-element" opacity={focusOpacity(item.id, focusId)}
-                      x={item.x} y={item.y} offsetX={item.width / 2} offsetY={item.height / 2}
-                      scaleX={item.zoom} scaleY={item.zoom} rotation={item.rotation}>
-                      {item.kind === 'photo' ? <>
-                        {item.frame && <Rect x={-6} y={-6} width={item.width + 12} height={item.height + 12} fill="#ffffff" />}
-                        <CanvasImage image={item.image} width={item.width} height={item.height} />
-                      </> : <Text width={item.width} height={item.height} text={item.text}
-                        fontSize={26} fontFamily={FONT} fill={palette.fg} wrap="char" verticalAlign="middle" ellipsis />}
-                    </Group>
-                  ))}
-                </Layer>
+                <Artwork width={WIDTH} height={HEIGHT} palette={palette} elements={elements} focusId={focusId} />
               </Stage>
               {selected && <div className={focused ? 'multi-selection multi-selection-focused' : 'multi-selection'} aria-hidden="true" style={{
                 left: selected.x * scale, top: selected.y * scale,
@@ -519,12 +458,11 @@ export default function MultiEditor() {
                 <button key={p.name} type="button" className={paletteIndex === i ? 'swatch active' : 'swatch'}
                   style={{ background: p.bg, color: p.fg }} aria-pressed={paletteIndex === i} onClick={() => setPaletteIndex(i)}>{p.name}</button>
               )}</div></fieldset>
-              <a href="?mode=single" className="multi-baseline">打开已验收的单照片原型（将离开本页）</a>
+              {!onReturn && <a href="?mode=single" className="multi-baseline">打开已验收的单照片原型（将离开本页）</a>}
             </div>
             <div className="tool-group" data-active={tool === 'export'}>
               <label>导出分辨率<select value={ratio} onChange={e => setRatio(Number(e.target.value))}>
-                <option value={1}>标准 · 560 × 760</option><option value={2}>高清 · 1120 × 1520</option>
-                <option value={3}>超清 · 1680 × 2280</option></select></label>
+                {[1, 2, 3].map(n => <option key={n} value={n}>{n}× · {WIDTH * n} × {HEIGHT * n}</option>)}</select></label>
               <div className="two">
                 <button type="button" disabled={!elements.length} onClick={() => void exportImage('image/png')}>导出 PNG</button>
                 <button type="button" disabled={!elements.length} onClick={() => void exportImage('image/jpeg')}>导出 JPG</button>

@@ -1,0 +1,24 @@
+/* PoC-03 临时界面：模板为第一入口，不建设正式模板库。 */
+.template-studio .template-options { display: grid; gap: 6px; }
+.template-option { display: flex; align-items: center; gap: 12px; text-align: left; min-width: 0; }
+.template-option span:last-child { min-width: 0; }
+.template-option strong, .template-option small { display: block; }
+.template-option small { font-weight: 400; margin-top: 4px; }
+.template-option.active { outline: 2px solid #789788; }
+.template-mini { display: grid; width: 38px; height: 48px; flex: none; background: #f7f3e9; padding: 4px; gap: 3px; align-content: start; }
+.template-mini i { display: block; background: #8ca9a1; height: 10px; }
+.template-mini.postcard i:first-child { height: 22px; }
+.template-mini.scrapbook { height: 38px; grid-template-columns: 1fr 1fr; background: #e9dac2; }
+.template-mini.scrapbook i { height: 13px; transform: rotate(-5deg); }
+.template-mini.magazine { height: 30px; grid-template-columns: 1.4fr 1fr; }
+.template-mini.magazine i:first-child { grid-column: span 2; height: 4px; background: #344b41; }
+.template-asset { display: grid; grid-template-columns: minmax(0, 1fr) auto auto auto; gap: 4px; align-items: center; font-size: 12px; }
+.template-asset button { padding: 6px 9px; }
+.template-warning { font-size: 12px; color: #8a5128; margin: 0; line-height: 1.5; }
+.template-next { display: none; }
+.template-controls .two > label { min-width: 0; }
+.template-studio .mobile-tools { grid-template-columns: repeat(3, minmax(0, 1fr)); }
+@media (max-width: 760px) {
+  .template-next { display: block; }
+  .template-option { min-height: 44px; }
+}
