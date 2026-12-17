@@ -53,7 +53,7 @@ export function estimateLines(text: string, width: number, size: number): number
   let used = 0
   for (const char of text) {
     if (char === '\n') { lines += 1; used = 0; continue }
-    const advance = /[\x00-\x7F]/.test(char) ? 0.65 : 1.08
+    const advance = char.charCodeAt(0) <= 127 ? 0.65 : 1.08
     if (used + advance > capacity && used > 0) { lines += 1; used = 0 }
     used += advance
   }
