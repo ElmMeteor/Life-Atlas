@@ -1,0 +1,17 @@
+/* 独立输入界面跟随实际可视视口，而非主画布的高度比例。 */
+.text-entry { min-width: 0; }
+.text-entry-mobile { display: none; }
+.text-entry-dialog { position: fixed; inset: auto; top: var(--entry-top, 0px); left: var(--entry-left, 0px); width: var(--entry-width, 100vw); height: var(--entry-height, 100dvh); max-width: none; max-height: none; margin: 0; padding: 12px; border: 0; background: #f8faf7; color: #283e38; overflow: auto; }
+.text-entry-dialog[open] { display: flex; flex-direction: column; gap: 12px; }
+.text-entry-dialog::backdrop { background: #edf0ec; }
+.text-entry-head { display: flex; align-items: center; justify-content: space-between; gap: 8px; flex: none; }
+.text-entry-head button { min-height: 44px; }
+.text-entry-field { display: flex; flex-direction: column; flex: 1; min-height: 100px; }
+.text-entry-dialog textarea { flex: 1; min-height: 90px; font-size: 17px; line-height: 1.55; resize: none; }
+.text-entry-dialog input { font-size: 17px; min-height: 44px; min-width: 0; max-width: 100%; }
+@media (max-width: 760px) {
+  .text-entry-desktop { display: none; }
+  .text-entry-mobile { display: grid; gap: 4px; font-size: 13px; font-weight: 600; color: #40594f; }
+  .text-entry-trigger { width: 100%; min-width: 0; min-height: 44px; text-align: left; font-size: 16px; color: #263c34; background: #fafbf9; border: 1px solid #d8e0d9; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .template-meta { grid-template-columns: minmax(0, 1fr); }
+}

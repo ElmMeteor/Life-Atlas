@@ -10,6 +10,7 @@ import { ExportPreview } from './ExportPreview'
 import type { ExportResult } from './ExportPreview'
 import './App.css'
 import './multiEditor.css'
+import { TextEntry } from './TextEntry'
 import { loadPhoto, isMobileExport, downloadImage } from './imageIO'
 import { Artwork } from './Artwork'
 import type { EditorDocument } from './templateModel'
@@ -373,7 +374,7 @@ export default function MultiEditor({ initialDocument, onReturn }: Props) {
     <main className={focused ? 'studio multi-studio multi-focused' : 'studio multi-studio'} ref={studioRef}>
       <header className="topbar">
         <div><span className="eyebrow">LIFE ATLAS / TECHNICAL PROTOTYPE 02C</span><h1>我的生活图鉴</h1></div>
-        {onReturn && !focused ? <button type="button" disabled={loading || busy} onClick={() => onReturn({ width: WIDTH, height: HEIGHT, palette, elements })}>保存并返回</button> : <span className="tag">{onReturn ? '模板自由调整 · PoC-03' : '多图层 · PoC-02C'}</span>}
+        {onReturn && !focused ? <button type="button" disabled={loading || busy} onClick={() => onReturn({ width: WIDTH, height: HEIGHT, palette, elements })}>保存并返回</button> : <span className="tag">{onReturn ? '模板自由调整 · PoC-03C' : '多图层 · PoC-02C'}</span>}
       </header>
       <div className="workspace">
         <section className="preview-panel" aria-label="作品预览">
@@ -407,8 +408,7 @@ export default function MultiEditor({ initialDocument, onReturn }: Props) {
             {focused ? <>
               {focused && selected && <div className="tool-group" data-active="true">
                 <button type="button" className="secondary" onClick={restoreCenter}>恢复至画布中心</button>
-                {selected.kind === 'text' && <label>文字内容<textarea rows={3} maxLength={180}
-                  value={selected.text} onChange={e => changeText(e.target.value)} /></label>}
+                {selected.kind === 'text' && <TextEntry label="文字内容" multiline value={selected.text} onChange={changeText} />}
                 {selected.kind === 'photo' && <label className="inline"><input type="checkbox" checked={selected.frame}
                   onChange={e => changeFrame(e.target.checked)} /> 白色相框</label>}
                 <label>元素缩放 <span className="value">{Number((selected.zoom * 100).toPrecision(4))}%</span></label>

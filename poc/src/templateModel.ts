@@ -69,7 +69,7 @@ export function fitText(text: string, box: TextSlot): { size: number; overflow: 
 
 function photoElement(asset: Asset, slot: PhotoSlot, index: number): PhotoElement {
   const factor = Math.min(slot.width / asset.image.width, slot.height / asset.image.height)
-  return { id: 'element-' + (index + 1), name: '照片 ' + (index + 1), kind: 'photo', image: asset.image,
+  return { id: 'element-' + (index + 1), name: '照片 ' + (index + 1), sourceKey: 'photo:' + index, kind: 'photo', image: asset.image,
     x: slot.x + slot.width / 2, y: slot.y + slot.height / 2, width: asset.image.width * factor,
     height: asset.image.height * factor, zoom: 1, rotation: slot.rotation ?? 0, frame: slot.frame ?? false }
 }
@@ -85,7 +85,7 @@ export function createTemplateDocument(content: RecordContent, template: Templat
     if (!value.trim()) continue
     const fit = fitText(value, s)
     if (fit.overflow) overflowFields.push(s.field)
-    const item: TextElement = { id: 'element-' + (101 + i), kind: 'text', name: s.field, text: value,
+    const item: TextElement = { id: 'element-' + (101 + i), kind: 'text', name: s.field, sourceKey: 'text:' + s.field, text: value,
       x: s.x + s.width / 2, y: s.y + s.height / 2, width: s.width, height: s.height,
       zoom: 1, rotation: 0, fontSize: fit.size, fontStyle: s.bold ? 'bold' : 'normal', align: s.align }
     elements.push(item)
@@ -94,11 +94,46 @@ export function createTemplateDocument(content: RecordContent, template: Templat
   return { document, usedPhotos: count, unusedPhotos: content.photos.length - count, overflowFields }
 }
 
-// 每个模板保留独立快照；内容版本变化时保留旧快照，避免静默丢失手动调整。
-export type TemplateDraft = { document: EditorDocument; revision: number }
+// 保存手动版式和编辑时的自动排版基线。sourceKey 标识模板字段或照片槽位，不依赖图层 ID。
+export type TemplateDraft = { document: EditorDocument; baseline: EditorDocument }
 export type TemplateDrafts = Partial<Record<string, TemplateDraft>>
-export function saveTemplateDraft(drafts: TemplateDrafts, id: string, document: EditorDocument, revision: number): TemplateDrafts {
-  return { ...drafts, [id]: { document, revision } }
+export function saveTemplateDraft(drafts: TemplateDrafts, id: string, document: EditorDocument, baseline: EditorDocument): TemplateDrafts {
+  return { ...drafts, [id]: { document, baseline } }
+}
+
+// 合并最新内容与手动版式：原始字段变化时更新对应内容，其他手动属性不变。
+// 照片按槽位关联，替换或排序更新槽位图片；手动复制/新增的元素不受原始字段影响。
+export function mergeTemplateDraft(draft: TemplateDraft, generated: EditorDocument): EditorDocument {
+  const previous = new Map(draft.baseline.elements.filter(e => e.sourceKey).map(e => [e.sourceKey, e]))
+  const current = new Map(generated.elements.filter(e => e.sourceKey).map(e => [e.sourceKey, e]))
+  const elements: EditorElement[] = []
+  for (const item of draft.document.elements) {
+    if (!item.sourceKey) { elements.push(item); continue }
+    const next = current.get(item.sourceKey)
+    if (!next) continue
+    const before = previous.get(item.sourceKey)
+    if (item.kind === 'text' && next.kind === 'text') {
+      // 仅原始字段发生变化时覆盖该绑定文字，保留手动位置、角度、比例和样式。
+      elements.push(before?.kind === 'text' && before.text === next.text ? item :
+        { ...item, text: next.text, fontSize: next.fontSize })
+    } else if (item.kind === 'photo' && next.kind === 'photo') {
+      elements.push(item.image === next.image ? item :
+        { ...item, image: next.image, width: next.width, height: next.height })
+    }
+  }
+  // 新出现的字段/照片槽位采用模板默认位置；手动删除的既有槽位不自动复活。
+  let sequence = Math.max(0, ...draft.document.elements.map(e => Number(e.id.replace(/^element-/, '')) || 0))
+  const ids = new Set(elements.map(e => e.id))
+  const newPhotos: EditorElement[] = []
+  const newText: EditorElement[] = []
+  for (const item of generated.elements) {
+    if (!item.sourceKey || previous.has(item.sourceKey) || elements.some(e => e.sourceKey === item.sourceKey)) continue
+    let id = item.id
+    if (ids.has(id)) { do { id = 'element-' + ++sequence } while (ids.has(id)) }
+    ids.add(id)
+    ;(item.kind === 'photo' ? newPhotos : newText).push({ ...item, id })
+  }
+  return { ...draft.document, elements: [...newPhotos, ...elements, ...newText] }
 }
 export function resetTemplateDraft(drafts: TemplateDrafts, id: string): TemplateDrafts {
   const next = { ...drafts }

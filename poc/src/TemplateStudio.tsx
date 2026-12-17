@@ -7,10 +7,11 @@ import MultiEditor from './MultiEditor'
 import { ExportPreview } from './ExportPreview'
 import type { ExportResult } from './ExportPreview'
 import { downloadImage, isMobileExport, loadPhoto } from './imageIO'
-import { createTemplateDocument, localDate, resetTemplateDraft, saveTemplateDraft, TEMPLATES, validRecordDate } from './templateModel'
+import { createTemplateDocument, localDate, mergeTemplateDraft, resetTemplateDraft, saveTemplateDraft, TEMPLATES, validRecordDate } from './templateModel'
 import type { Asset, RecordContent, TemplateDrafts } from './templateModel'
 import './App.css'
 import './templateStudio.css'
+import { TextEntry } from './TextEntry'
 
 const TABS = [{ id: 'template', label: '模板' }, { id: 'content', label: '内容' }, { id: 'output', label: '导出' }] as const
 type Tab = typeof TABS[number]['id']
@@ -21,7 +22,6 @@ export default function TemplateStudio() {
   const [templateId, setTemplateId] = useState(TEMPLATES[0].id)
   const [tab, setTab] = useState<Tab>('template')
   const [drafts, setDrafts] = useState<TemplateDrafts>({})
-  const [revision, setRevision] = useState(0)
   const [editing, setEditing] = useState(false)
   const [loading, setLoading] = useState(false)
   const [busy, setBusy] = useState(false)
@@ -38,8 +38,7 @@ export default function TemplateStudio() {
   const generated = useMemo(() => createTemplateDocument(content, template), [content, template])
   // 自由调整的快照与原始内容隔离；返回模板时可继续调整或导出快照。
   const draft = drafts[templateId]
-  const stale = draft !== undefined && draft.revision !== revision
-  const doc = draft?.document ?? generated.document
+  const doc = useMemo(() => draft ? mergeTemplateDraft(draft, generated.document) : generated.document, [draft, generated])
 
   useEffect(() => {
     const el = previewRef.current
@@ -76,7 +75,6 @@ export default function TemplateStudio() {
 
   function updateContent(patch: Partial<RecordContent>) {
     setContent(old => ({ ...old, ...patch }))
-    setRevision(old => old + 1)
   }
 
   async function importPhotos(event: ChangeEvent<HTMLInputElement>) {
@@ -94,8 +92,7 @@ export default function TemplateStudio() {
       }
       if (assets.length) {
         setContent(old => ({ ...old, photos: [...old.photos, ...assets] }))
-        setRevision(old => old + 1)
-      }
+          }
       setStatus('新增 ' + assets.length + ' 张照片' + (failed ? '，' + failed + ' 张读取失败。' : '。'))
     } finally { lock.current = false; setLoading(false) }
   }
@@ -137,7 +134,7 @@ export default function TemplateStudio() {
   }
 
   if (editing) return <MultiEditor initialDocument={doc} onReturn={next => {
-    setDrafts(old => saveTemplateDraft(old, templateId, next, draft?.revision ?? revision))
+    setDrafts(old => saveTemplateDraft(old, templateId, next, generated.document))
     setEditing(false)
     setStatus('已自动保存当前模板的自由调整，切换模板后仍可恢复。')
   }} />
@@ -146,7 +143,7 @@ export default function TemplateStudio() {
   return <main className="studio template-studio" ref={rootRef}>
     <header className="topbar">
       <div><span className="eyebrow">LIFE ATLAS / TEMPLATE PROTOTYPE</span><h1>我的生活图鉴</h1></div>
-      <span className="tag">模板 · PoC-03B</span>
+      <span className="tag">模板 · PoC-03C</span>
     </header>
     <div className="workspace">
       <section className="preview-panel" aria-label="模板作品预览">
@@ -161,7 +158,7 @@ export default function TemplateStudio() {
         <p className="muted">模板自动排版；点击自由调整可使用已验证的焦点编辑功能。</p>
       </section>
       <section className="controls template-controls" aria-label="模板创作工具">
-        <div className="panel-head"><h2>快速创作</h2><span>PoC-03B</span></div>
+        <div className="panel-head"><h2>快速创作</h2><span>PoC-03C</span></div>
         <fieldset className="tool-content" disabled={loading || busy}>
           <div className="tool-group" data-active={tab === 'template'}>
             <div className="template-options">{TEMPLATES.map(t => <button type="button" key={t.id}
@@ -184,16 +181,17 @@ export default function TemplateStudio() {
               <button type="button" className="secondary" disabled={i === content.photos.length - 1} onClick={() => moveAsset(i, 1)}>↓</button>
               <button type="button" className="secondary" onClick={() => updateContent({ photos: content.photos.filter(p => p.id !== asset.id) })}>移除</button>
             </div>)}
-            <label>标题<input value={content.title} onChange={e => updateContent({ title: e.target.value })} /></label>
-            <div className="two"><label>日期<input type="date" min="0001-01-01" max="9999-12-31" value={content.date}
-              onChange={e => { if (validRecordDate(e.target.value)) updateContent({ date: e.target.value }) }} /></label>
-              <label>地点<input value={content.location} onChange={e => updateContent({ location: e.target.value })} /></label></div>
-            <label>正文<textarea rows={4} value={content.body} onChange={e => updateContent({ body: e.target.value })} /></label>
+            <TextEntry label="标题" value={content.title} onChange={title => updateContent({ title })} />
+            <div className="two template-meta">
+              <TextEntry label="日期" type="date" value={content.date} onChange={date => { if (validRecordDate(date)) updateContent({ date }) }} />
+              <TextEntry label="地点" value={content.location} onChange={location => updateContent({ location })} />
+            </div>
+            <TextEntry label="正文" multiline value={content.body} onChange={body => updateContent({ body })} />
             {generated.overflowFields.length > 0 && <p className="template-warning">当前模板 {generated.overflowFields.map(f => fieldNames[f as keyof typeof fieldNames]).join('、')} 可能显示不全；原文仍保留，请换模板、减少内容或自由调整。</p>}
-            {draft && <p className="muted">修改原始内容不会删除已保存的调整；如需应用新内容，可对当前模板复位。</p>}
+            {draft && <p className="muted">原始内容自动同步到绑定元素，保留手动排版。独立新增或复制的元素不随原始内容变化。</p>}
           </div>
           <div className="tool-group" data-active={tab === 'output'}>
-            <p className="muted">{draft ? '正在预览自由调整后的快照。' : '正在预览自动排版结果。'}</p>
+            <p className="muted">{draft ? '正在预览自由调整后的版式及最新内容。' : '正在预览自动排版结果。'}</p>
             <button type="button" disabled={!doc.elements.length} onClick={() => setEditing(true)}>{draft ? '继续自由调整' : '自由调整（进阶）'}</button>
             {draft && <button type="button" className="secondary" onClick={resetCurrentTemplate}>模板复位</button>}
             <label>导出分辨率<select value={ratio} onChange={e => setRatio(Number(e.target.value))}>
@@ -204,7 +202,6 @@ export default function TemplateStudio() {
             <a className="multi-baseline" href="?mode=multi">旧多图层原型（离开本页会丢失内容）</a>
           </div>
         </fieldset>
-        {stale && <p className="template-warning" role="status">当前预览是已保存的旧版式；原始内容已更新。模板复位可应用最新内容，但会清除当前模板的手动调整。</p>}
         <p className="status" role="status">{loading ? '正在读取照片…' : busy ? '正在生成图片…' : status}</p>
         <nav className="mobile-tools" aria-label="快速创作步骤">
           {TABS.map(t => <button type="button" key={t.id} disabled={loading || busy} className={tab === t.id ? 'tool-active' : 'secondary'} onClick={() => setTab(t.id)}>{t.label}</button>)}
