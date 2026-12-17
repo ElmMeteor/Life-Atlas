@@ -283,7 +283,7 @@ export default function MultiEditor({ initialDocument, onReturn, unified }: Prop
     if (!focused || !selected) return
     clearGesture()
     const rest = removeElement(elements, selected.id)
-    setElements(rest)
+    setElements(() => rest)
     setSelectedId(rest[Math.min(selectedIndex, rest.length - 1)]?.id ?? null)
     setFocusId(null)
     setStatus('已删除选中元素。')
