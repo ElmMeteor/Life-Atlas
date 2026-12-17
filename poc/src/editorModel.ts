@@ -51,6 +51,11 @@ export function initialCenter(index: number): Point {
 
 // 焦点模式的短名称与原始文件名无关，稳定 ID 在排序、复制后仍可辨识。
 export function layerLabel(item: EditorElement): string {
+  const field = item.sourceKey?.slice(5)
+  if (item.sourceKey?.startsWith('text:')) {
+    const labels: Record<string, string> = { title: '标题', date: '日期', location: '地点', body: '正文', meta: '日期/地点' }
+    if (field && labels[field]) return labels[field]
+  }
   return (item.kind === 'photo' ? '照片 ' : '文字 ') + item.id.replace(/^element-/, '').padStart(2, '0')
 }
 

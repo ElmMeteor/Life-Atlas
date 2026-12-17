@@ -7,7 +7,7 @@ export type RecordContent = { title: string; date: string; location: string; bod
 export type EditorDocument = { width: number; height: number; palette: Palette; elements: EditorElement[] }
 type Box = { x: number; y: number; width: number; height: number }
 type PhotoSlot = Box & { rotation?: number; frame?: boolean }
-type TextSlot = Box & { field: 'title' | 'meta' | 'body'; size: number; min: number; bold?: boolean; align?: 'left' | 'center' | 'right' }
+type TextSlot = Box & { field: 'title' | 'meta' | 'date' | 'location' | 'body'; size: number; min: number; bold?: boolean; align?: 'left' | 'center' | 'right' }
 export type Template = { id: string; name: string; description: string; width: number; height: number; palette: Palette; photoLayouts: PhotoSlot[][]; textSlots: TextSlot[] }
 
 const b = (x: number, y: number, width: number, height: number): Box => ({ x, y, width, height })
@@ -74,15 +74,15 @@ function photoElement(asset: Asset, slot: PhotoSlot, index: number): PhotoElemen
     height: asset.image.height * factor, zoom: 1, rotation: slot.rotation ?? 0, frame: slot.frame ?? false }
 }
 
-export function createTemplateDocument(content: RecordContent, template: Template) {
+export function createTemplateDocument(content: RecordContent, template: Template, includeEmpty = false) {
   const count = Math.min(content.photos.length, template.photoLayouts.length)
   const slots = count ? template.photoLayouts[count - 1] : []
   const elements: EditorElement[] = slots.map((s, i) => photoElement(content.photos[i], s, i))
-  const values = { title: content.title, meta: [content.date.replaceAll('-', '.'), content.location].filter(Boolean).join('  /  '), body: content.body }
+  const values = { title: content.title, meta: [content.date.replaceAll('-', '.'), content.location].filter(Boolean).join('  /  '), body: content.body, date: content.date.replaceAll('-', '.'), location: content.location }
   const overflowFields: string[] = []
   for (const [i, s] of template.textSlots.entries()) {
     const value = values[s.field]
-    if (!value.trim()) continue
+    if (!value.trim() && !includeEmpty) continue
     const fit = fitText(value, s)
     if (fit.overflow) overflowFields.push(s.field)
     const item: TextElement = { id: 'element-' + (101 + i), kind: 'text', name: s.field, sourceKey: 'text:' + s.field, text: value,

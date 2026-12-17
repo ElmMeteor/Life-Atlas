@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from 'react'
-import type { ChangeEvent, PointerEvent as ReactPointerEvent } from 'react'
+import type { ChangeEvent, PointerEvent as ReactPointerEvent, ReactNode } from 'react'
 import type Konva from 'konva'
 import { Stage } from 'react-konva'
 import { movePhoto, pointerDistance } from './photoGesture'
@@ -13,7 +13,9 @@ import './multiEditor.css'
 import { TextEntry } from './TextEntry'
 import { loadPhoto, isMobileExport, downloadImage } from './imageIO'
 import { Artwork } from './Artwork'
-import type { EditorDocument } from './templateModel'
+import type { Asset, EditorDocument, Palette } from './templateModel'
+import { boundField, boundPhoto, FIELD_LABELS } from './unifiedModel'
+import type { RecordField } from './unifiedModel'
 
 const PALETTES = [
   { name: '暖白', bg: '#f8f4ea', fg: '#303d36' },
@@ -28,12 +30,25 @@ const TOOLS = [
   { id: 'style', label: '风格' },
   { id: 'export', label: '导出' },
 ] as const
-type Tool = (typeof TOOLS)[number]['id']
+type Tool = (typeof TOOLS)[number]['id'] | 'template'
 
-type Props = { initialDocument?: EditorDocument; onReturn?: (draft: EditorDocument) => void }
-export default function MultiEditor({ initialDocument, onReturn }: Props) {
-  const WIDTH = initialDocument?.width ?? 560
-  const HEIGHT = initialDocument?.height ?? 760
+type UnifiedControls = {
+  document: EditorDocument
+  templateName: string
+  templateTools: ReactNode
+  photoTools: ReactNode
+  fieldTools: ReactNode
+  fieldValue: (field: RecordField) => string
+  onField: (field: RecordField, value: string) => void
+  onAssets: (assets: Asset[]) => void
+  onReplace: (index: number, asset: Asset) => void
+  onElements: (update: (old: EditorElement[]) => EditorElement[]) => void
+  onPalette: (palette: Palette) => void
+}
+type Props = { initialDocument?: EditorDocument; onReturn?: (draft: EditorDocument) => void; unified?: UnifiedControls }
+export default function MultiEditor({ initialDocument, onReturn, unified }: Props) {
+  const WIDTH = unified?.document.width ?? initialDocument?.width ?? 560
+  const HEIGHT = unified?.document.height ?? initialDocument?.height ?? 760
   const centerFor = (index: number) => {
     const p = initialCenter(index)
     return { x: p.x * WIDTH / 560, y: p.y * HEIGHT / 760 }
@@ -41,31 +56,40 @@ export default function MultiEditor({ initialDocument, onReturn }: Props) {
   const studioRef = useRef<HTMLElement>(null)
   const stageRef = useRef<Konva.Stage>(null)
   const previewRef = useRef<HTMLDivElement>(null)
-  const idSequence = useRef(initialDocument ? Math.max(0, ...initialDocument.elements.map(item => Number(item.id.replace(/^element-/, '')) || 0)) : 0)
+  const idSequence = useRef(unified ? 1000 : initialDocument ? Math.max(0, ...initialDocument.elements.map(e => Number(e.id.slice(8)) || 0)) : 0)
+  function newId() {
+    let id: string
+    do { id = 'element-' + ++idSequence.current } while (elements.some(e => e.id === id))
+    return id
+  }
   const importLock = useRef(false)
   const exportLock = useRef(false)
   // 一次手势绑定一个稳定的元素 ID，不因触点经过其他元素而改变目标。
   const pointers = useRef(new Map<number, Point>())
   const target = useRef<{ id: string; pose: Pose; type: string } | null>(null)
   const pinch = useRef<{ distance: number; zoom: number } | null>(null)
-  const [elements, setElements] = useState<EditorElement[]>(() => initialDocument?.elements ?? [])
+  const [localElements, setLocalElements] = useState<EditorElement[]>(() => initialDocument?.elements ?? [])
+  const elements = unified?.document.elements ?? localElements
+  const setElements = unified?.onElements ?? setLocalElements
   const [selectedId, setSelectedId] = useState<string | null>(null)
   // 普通选中只用于选取对象；焦点 ID 跨多次手势保持不变。
   const [focusId, setFocusId] = useState<string | null>(null)
   const tapStart = useRef<(Point & { pointerId: number; id: string | null; time: number; pointerType: string; moved: boolean }) | null>(null)
   const lastTap = useRef<Tap | null>(null)
   const [scale, setScale] = useState(1)
-  const [tool, setTool] = useState<Tool>('photo')
+  const [tool, setTool] = useState<Tool>(unified ? 'template' : 'photo')
   const [paletteIndex, setPaletteIndex] = useState(initialDocument ? -1 : 0)
   const [ratio, setRatio] = useState(2)
   const [loading, setLoading] = useState(false)
   const [busy, setBusy] = useState(false)
   const [status, setStatus] = useState('请选择多张照片，或添加独立文字。')
   const [exportResult, setExportResult] = useState<ExportResult | null>(null)
-  const palette = paletteIndex === -1 && initialDocument ? initialDocument.palette : PALETTES[paletteIndex]
+  const palette = unified?.document.palette ?? (paletteIndex === -1 && initialDocument ? initialDocument.palette : PALETTES[paletteIndex])
   const selected = elements.find(item => item.id === selectedId)
   const selectedIndex = elements.findIndex(item => item.id === selectedId)
   const focused = selected !== undefined && selected.id === focusId
+  const field = unified ? boundField(selected) : undefined
+  const tools = unified ? [{ id: 'template' as const, label: '模板' }, ...TOOLS] : TOOLS
 
   useEffect(() => {
     return () => { if (exportResult) URL.revokeObjectURL(exportResult.url) }
@@ -148,6 +172,7 @@ export default function MultiEditor({ initialDocument, onReturn }: Props) {
     clearGesture()
     setLoading(true)
     const loaded: PhotoElement[] = []
+    const assets: Asset[] = []
     let failed = 0
     try {
       // 顺序解码，减少同时处理多张高像素照片产生的内存峰值。
@@ -155,14 +180,19 @@ export default function MultiEditor({ initialDocument, onReturn }: Props) {
         try {
           const image = await loadPhoto(file)
           const size = photoSize(image.width, image.height)
-          const id = 'element-' + ++idSequence.current
+          const id = newId()
+          assets.push({ id: crypto.randomUUID(), file, image })
           loaded.push({ id, kind: 'photo', name: file.name, image, frame: true, ...size,
             ...centerFor(elements.length + loaded.length), zoom: 1, rotation: 0 })
         } catch {
           failed += 1
         }
       }
-      if (loaded.length) {
+      if (loaded.length && unified) {
+        unified.onAssets(assets)
+        setSelectedId(null)
+        setFocusId(null)
+      } else if (loaded.length) {
         setElements(old => [...old, ...loaded])
         setSelectedId(loaded[loaded.length - 1].id)
         setFocusId(null)
@@ -178,7 +208,7 @@ export default function MultiEditor({ initialDocument, onReturn }: Props) {
   function addText() {
     if (focusId) return
     clearGesture()
-    const id = 'element-' + ++idSequence.current
+    const id = newId()
     const item: TextElement = { id, kind: 'text', name: '文字 ' + idSequence.current, text: '请输入文字',
       ...centerFor(elements.length), width: 280, height: 96, zoom: 1, rotation: 0 }
     setElements(old => [...old, item])
@@ -204,6 +234,29 @@ export default function MultiEditor({ initialDocument, onReturn }: Props) {
     setElements(old => old.map(item => item.id === focusId && item.kind === 'text' ? { ...item, text } : item))
   }
 
+  async function replacePhoto(event: ChangeEvent<HTMLInputElement>) {
+    const file = event.currentTarget.files?.[0]
+    event.currentTarget.value = ''
+    if (!file || !selected || selected.kind !== 'photo' || !focused || importLock.current || exportLock.current) return
+    const id = selected.id
+    const index = boundPhoto(selected)
+    clearGesture()
+    importLock.current = true
+    setLoading(true)
+    try {
+      const image = await loadPhoto(file)
+      if (unified && index !== undefined) unified.onReplace(index, { id: crypto.randomUUID(), file, image })
+      else {
+        const factor = Math.min(selected.width / image.width, selected.height / image.height)
+        setElements(old => old.map(item => item.id === id && item.kind === 'photo' ? {
+          ...item, image, width: image.width * factor, height: image.height * factor,
+        } : item))
+      }
+      setStatus('照片已替换，保留排版变换。')
+    } catch { setStatus('照片读取失败，原照片保留。') }
+    finally { importLock.current = false; setLoading(false) }
+  }
+
   function changeFrame(frame: boolean) {
     if (!focusId) return
     clearGesture()
@@ -219,7 +272,7 @@ export default function MultiEditor({ initialDocument, onReturn }: Props) {
   function duplicate() {
     if (!focused || !selected) return
     clearGesture()
-    const copy = copyElement(selected, 'element-' + ++idSequence.current)
+    const copy = copyElement(selected, newId())
     setElements(old => [...old, copy])
     setSelectedId(copy.id)
     setFocusId(copy.id)
@@ -373,12 +426,12 @@ export default function MultiEditor({ initialDocument, onReturn }: Props) {
   return (
     <main className={focused ? 'studio multi-studio multi-focused' : 'studio multi-studio'} ref={studioRef}>
       <header className="topbar">
-        <div><span className="eyebrow">LIFE ATLAS / TECHNICAL PROTOTYPE 02C</span><h1>我的生活图鉴</h1></div>
-        {onReturn && !focused ? <button type="button" disabled={loading || busy} onClick={() => onReturn({ width: WIDTH, height: HEIGHT, palette, elements })}>保存并返回</button> : <span className="tag">{onReturn ? '模板自由调整 · PoC-03C' : '多图层 · PoC-02C'}</span>}
+        <div><span className="eyebrow">LIFE ATLAS / EDITOR PROTOTYPE</span><h1>我的生活图鉴</h1></div>
+        {onReturn && !focused ? <button type="button" disabled={loading || busy} onClick={() => onReturn({ width: WIDTH, height: HEIGHT, palette, elements })}>保存并返回</button> : <span className="tag">{unified ? '统一编辑 · PoC-03D' : onReturn ? '模板自由调整 · PoC-03C' : '多图层 · PoC-02C'}</span>}
       </header>
       <div className="workspace">
         <section className="preview-panel" aria-label="作品预览">
-          <div className="panel-head"><h2>作品预览</h2><span>{elements.length} 个元素 · {WIDTH} × {HEIGHT}</span></div>
+          <div className="panel-head"><h2>{unified?.templateName ?? '作品预览'}</h2><span>{elements.length} 个元素 · {WIDTH} × {HEIGHT}</span></div>
           <div className="preview" ref={previewRef}>
             <div className="canvas-paper multi-canvas" style={{ width: WIDTH * scale, height: HEIGHT * scale }}
               onPointerDownCapture={startGesture} onPointerMoveCapture={updateGesture}
@@ -398,7 +451,7 @@ export default function MultiEditor({ initialDocument, onReturn }: Props) {
           <p className="muted">双击元素或从图层列表选择进入焦点编辑；单指移动，双指缩放，旋转用滑块。点击完成退出焦点。</p>
         </section>
         <section className="controls" aria-label="编辑工具">
-          <div className="panel-head"><h2>编辑作品</h2><span>02C</span></div>
+          <div className="panel-head"><h2>编辑作品</h2><span>{unified ? '03D' : '02C'}</span></div>
           <div className="multi-focus-bar">
             <span>{focused && selected ? '正在编辑：' + layerLabel(selected) : selected ? '已选中：' + layerLabel(selected) : '双击元素进入焦点编辑'}</span>
             {focused ? <button type="button" disabled={loading || busy} onClick={finishFocus}>完成编辑</button> :
@@ -407,10 +460,16 @@ export default function MultiEditor({ initialDocument, onReturn }: Props) {
           <fieldset className="tool-content" disabled={loading || busy}>
             {focused ? <>
               {focused && selected && <div className="tool-group" data-active="true">
+                {selected.kind === 'text' && (field && unified ?
+                  <TextEntry key={field} label={FIELD_LABELS[field]} type={field === 'date' ? 'date' : 'text'}
+                    multiline={field === 'body'} value={unified.fieldValue(field)} onChange={value => unified.onField(field, value)} /> :
+                  <TextEntry key={selected.id} label="文字内容" multiline value={selected.text} onChange={changeText} />)}
+                {selected.kind === 'photo' && <>
+                  <label className="file-button">替换照片<input type="file" accept="image/*" onChange={replacePhoto} /></label>
+                  <label className="inline"><input type="checkbox" checked={selected.frame}
+                    onChange={e => changeFrame(e.target.checked)} /> 白色相框</label>
+                </>}
                 <button type="button" className="secondary" onClick={restoreCenter}>恢复至画布中心</button>
-                {selected.kind === 'text' && <TextEntry label="文字内容" multiline value={selected.text} onChange={changeText} />}
-                {selected.kind === 'photo' && <label className="inline"><input type="checkbox" checked={selected.frame}
-                  onChange={e => changeFrame(e.target.checked)} /> 白色相框</label>}
                 <label>元素缩放 <span className="value">{Number((selected.zoom * 100).toPrecision(4))}%</span></label>
                 <div className="multi-three">
                   <button type="button" className="secondary" onClick={() => updateSelectedPose({ zoom: selected.zoom / 1.25 })}>缩小</button>
@@ -435,11 +494,16 @@ export default function MultiEditor({ initialDocument, onReturn }: Props) {
                 </div>
               </div>}
             </> : <>
+            {unified && <div className="tool-group" data-active={tool === 'template'}>{unified.templateTools}</div>}
             <div className="tool-group" data-active={tool === 'photo'}>
               <label className="file-button">添加照片（可多选）<input type="file" accept="image/*" multiple onChange={importPhotos} /></label>
               <p className="muted">多次添加不会替换旧照片。工作位图长边最多 2048 像素，原文件不修改。</p>
+              {unified?.photoTools}
             </div>
             <div className="tool-group" data-active={tool === 'text'}>
+              {unified?.fieldTools}
+              {unified && elements.filter(e => boundField(e)).map(e =>
+                <button type="button" key={e.id} className="secondary" onClick={() => choose(e.id)}>编辑{FIELD_LABELS[boundField(e)!]}</button>)}
               <button type="button" onClick={addText}>添加独立文字</button>
             </div>
             <div className="tool-group" data-active={tool === 'layers'}>
@@ -455,10 +519,10 @@ export default function MultiEditor({ initialDocument, onReturn }: Props) {
             </div>
             <div className="tool-group" data-active={tool === 'style'}>
               <fieldset><legend>背景风格</legend><div className="swatches">{PALETTES.map((p, i) =>
-                <button key={p.name} type="button" className={paletteIndex === i ? 'swatch active' : 'swatch'}
-                  style={{ background: p.bg, color: p.fg }} aria-pressed={paletteIndex === i} onClick={() => setPaletteIndex(i)}>{p.name}</button>
+                <button key={p.name} type="button" className={palette.bg === p.bg ? 'swatch active' : 'swatch'}
+                  style={{ background: p.bg, color: p.fg }} aria-pressed={palette.bg === p.bg} onClick={() => unified ? unified.onPalette(p) : setPaletteIndex(i)}>{p.name}</button>
               )}</div></fieldset>
-              {!onReturn && <a href="?mode=single" className="multi-baseline">打开已验收的单照片原型（将离开本页）</a>}
+              {!onReturn && !unified && <a href="?mode=single" className="multi-baseline">打开已验收的单照片原型（将离开本页）</a>}
             </div>
             <div className="tool-group" data-active={tool === 'export'}>
               <label>导出分辨率<select value={ratio} onChange={e => setRatio(Number(e.target.value))}>
@@ -472,8 +536,8 @@ export default function MultiEditor({ initialDocument, onReturn }: Props) {
           </fieldset>
           <p className="status" role="status">{loading ? '正在顺序读取照片…' : busy ? '正在生成图片…' : status}</p>
           <p className="muted">技术验证版：刷新或离开页面会清除未导出的编辑内容。尚未接入本地数据库或 PWA。</p>
-          {!focused && <nav className="mobile-tools" aria-label="手机编辑工具">
-            {TOOLS.map(item => <button type="button" key={item.id} disabled={loading || busy}
+          {!focused && <nav className={unified ? 'mobile-tools unified-tools' : 'mobile-tools'} aria-label="手机编辑工具">
+            {tools.map(item => <button type="button" key={item.id} disabled={loading || busy}
               className={tool === item.id ? 'tool-active' : 'secondary'} aria-pressed={tool === item.id}
               onClick={() => { clearGesture(); setTool(item.id) }}>{item.label}</button>)}
           </nav>}

@@ -1,213 +1,99 @@
-import { useEffect, useMemo, useRef, useState } from 'react'
-import type { ChangeEvent } from 'react'
-import type Konva from 'konva'
-import { Stage } from 'react-konva'
-import { Artwork } from './Artwork'
+import { useMemo, useState } from 'react'
 import MultiEditor from './MultiEditor'
-import { ExportPreview } from './ExportPreview'
-import type { ExportResult } from './ExportPreview'
-import { downloadImage, isMobileExport, loadPhoto } from './imageIO'
-import { createTemplateDocument, localDate, mergeTemplateDraft, resetTemplateDraft, saveTemplateDraft, TEMPLATES, validRecordDate } from './templateModel'
-import type { Asset, RecordContent, TemplateDrafts } from './templateModel'
-import './App.css'
+import { localDate } from './templateModel'
+import type { Asset, Palette } from './templateModel'
+import type { EditorElement } from './editorModel'
+import { captureLayout, FIELD_LABELS, generateUnified, materializeLayout, replaceAsset, resetLayout, restoreField, UNIFIED_TEMPLATES, updateField } from './unifiedModel'
+import type { Project, RecordField } from './unifiedModel'
 import './templateStudio.css'
-import { TextEntry } from './TextEntry'
-
-const TABS = [{ id: 'template', label: '模板' }, { id: 'content', label: '内容' }, { id: 'output', label: '导出' }] as const
-type Tab = typeof TABS[number]['id']
-const INITIAL: RecordContent = { title: '周末的记忆', date: '', location: '我的旅行', body: '记录每一个值得纪念的瞬间。', photos: [] }
 
 export default function TemplateStudio() {
-  const [content, setContent] = useState<RecordContent>(() => ({ ...INITIAL, date: localDate() }))
-  const [templateId, setTemplateId] = useState(TEMPLATES[0].id)
-  const [tab, setTab] = useState<Tab>('template')
-  const [drafts, setDrafts] = useState<TemplateDrafts>({})
-  const [editing, setEditing] = useState(false)
-  const [loading, setLoading] = useState(false)
-  const [busy, setBusy] = useState(false)
-  const [ratio, setRatio] = useState(2)
-  const [scale, setScale] = useState(0.5)
-  const [status, setStatus] = useState('选择模板，再填写内容和添加照片。')
-  const [result, setResult] = useState<ExportResult | null>(null)
-  const stageRef = useRef<Konva.Stage>(null)
-  const previewRef = useRef<HTMLDivElement>(null)
-  const rootRef = useRef<HTMLElement>(null)
-  const lock = useRef(false)
-  const seq = useRef(0)
-  const template = TEMPLATES.find(t => t.id === templateId) ?? TEMPLATES[0]
-  const generated = useMemo(() => createTemplateDocument(content, template), [content, template])
-  // 自由调整的快照与原始内容隔离；返回模板时可继续调整或导出快照。
-  const draft = drafts[templateId]
-  const doc = useMemo(() => draft ? mergeTemplateDraft(draft, generated.document) : generated.document, [draft, generated])
+  const [project, setProject] = useState<Project>(() => ({
+    content: { title: '周末的记忆', date: localDate(), location: '我的旅行', body: '记录每一个值得纪念的瞬间。', photos: [] },
+    layouts: {},
+  }))
+  const [templateId, setTemplateId] = useState(UNIFIED_TEMPLATES[0].id)
+  const [epoch, setEpoch] = useState(0)
+  const template = UNIFIED_TEMPLATES.find(t => t.id === templateId) ?? UNIFIED_TEMPLATES[0]
+  const { content, layouts } = project
+  const layout = layouts[templateId]
+  const generated = useMemo(() => generateUnified(content, template), [content, template])
+  const doc = useMemo(() => materializeLayout(generated.document, layout), [generated, layout])
 
-  useEffect(() => {
-    const el = previewRef.current
-    if (!el || editing) return
-    const narrow = window.matchMedia('(max-width: 760px)')
-    const fit = () => {
-      if (!el.clientWidth || (narrow.matches && !el.clientHeight)) return
-      setScale(Math.min(1, el.clientWidth / doc.width, narrow.matches ? el.clientHeight / doc.height : 1))
-    }
-    const observer = new ResizeObserver(fit)
-    observer.observe(el)
-    narrow.addEventListener('change', fit)
-    fit()
-    return () => { observer.disconnect(); narrow.removeEventListener('change', fit) }
-  }, [doc.width, doc.height, editing])
-
-  useEffect(() => {
-    const root = rootRef.current
-    const viewport = window.visualViewport
-    if (!root || !viewport || editing) return
-    const update = () => { if (Math.abs(viewport.scale - 1) < 0.01) root.style.setProperty('--visible-height', viewport.height + 'px') }
-    update()
-    viewport.addEventListener('resize', update)
-    return () => viewport.removeEventListener('resize', update)
-  }, [editing])
-
-  useEffect(() => () => { if (result) URL.revokeObjectURL(result.url) }, [result])
-
-  function changeTemplate(id: string) {
-    if (id === templateId) return
-    setTemplateId(id)
-    setStatus(drafts[id] ? '已恢复该模板独立保存的调整。' : '已切换模板，原始内容保持不变。')
+  // 手势与所有普通编辑操作直接更新当前模板布局，不需要保存整份作品快照。
+  function onElements(update: (old: EditorElement[]) => EditorElement[]) {
+    setProject(old => {
+      const base = generateUnified(old.content, template).document
+      const previous = old.layouts[templateId]
+      const current = materializeLayout(base, previous)
+      return { ...old, layouts: { ...old.layouts, [templateId]: captureLayout(base, update(current.elements), previous) } }
+    })
   }
-
-  function updateContent(patch: Partial<RecordContent>) {
-    setContent(old => ({ ...old, ...patch }))
+  function onPalette(palette: Palette) {
+    setProject(old => {
+      const base = generateUnified(old.content, template).document
+      const previous = old.layouts[templateId] ?? captureLayout(base, base.elements)
+      return { ...old, layouts: { ...old.layouts, [templateId]: { ...previous, palette } } }
+    })
   }
-
-  async function importPhotos(event: ChangeEvent<HTMLInputElement>) {
-    const files = Array.from(event.currentTarget.files ?? [])
-    event.currentTarget.value = ''
-    if (!files.length || lock.current) return
-    lock.current = true
-    setLoading(true)
-    const assets: Asset[] = []
-    let failed = 0
-    try {
-      for (const file of files) {
-        try { assets.push({ id: 'asset-' + ++seq.current, file, image: await loadPhoto(file) }) }
-        catch { failed += 1 }
-      }
-      if (assets.length) {
-        setContent(old => ({ ...old, photos: [...old.photos, ...assets] }))
-          }
-      setStatus('新增 ' + assets.length + ' 张照片' + (failed ? '，' + failed + ' 张读取失败。' : '。'))
-    } finally { lock.current = false; setLoading(false) }
+  function onField(field: RecordField, value: string) {
+    setProject(old => ({ ...old, content: updateField(old.content, field, value) }))
   }
-
+  function onAssets(assets: Asset[]) {
+    setProject(old => ({ ...old, content: { ...old.content, photos: [...old.content.photos, ...assets] } }))
+  }
+  function onReplace(index: number, asset: Asset) {
+    setProject(old => ({ ...old, content: replaceAsset(old.content, index, asset) }))
+  }
   function moveAsset(index: number, delta: number) {
-    const to = index + delta
-    if (to < 0 || to >= content.photos.length) return
-    const photos = [...content.photos]
-    ;[photos[index], photos[to]] = [photos[to], photos[index]]
-    updateContent({ photos })
+    setProject(old => {
+      const photos = [...old.content.photos]
+      const to = index + delta
+      if (to < 0 || to >= photos.length) return old
+      ;[photos[index], photos[to]] = [photos[to], photos[index]]
+      return { ...old, content: { ...old.content, photos } }
+    })
+  }
+  function removeAsset(id: string) {
+    if (!window.confirm('从共享素材中移除此照片？所有模板的绑定照片都会更新，独立复制的照片不受影响。')) return
+    setProject(old => ({ ...old, content: { ...old.content, photos: old.content.photos.filter(a => a.id !== id) } }))
+    setEpoch(n => n + 1)
+  }
+  function reset() {
+    if (!window.confirm('复位当前模板？共享内容及其他模板不受影响；当前模板的独立新增元素也将清除。')) return
+    setProject(old => ({ ...old, layouts: resetLayout(old.layouts, templateId) }))
+    setEpoch(n => n + 1)
   }
 
-  async function exportImage(mime: 'image/png' | 'image/jpeg') {
-    const stage = stageRef.current
-    if (!stage || lock.current || !doc.elements.length) return
-    lock.current = true
-    setBusy(true)
-    try {
-      const canvas = stage.toCanvas({ pixelRatio: ratio / scale })
-      const width = canvas.width
-      const height = canvas.height
-      let blob: Blob | null
-      try { blob = await new Promise<Blob | null>(resolve => canvas.toBlob(resolve, mime, 0.95)) }
-      finally { canvas.width = 0; canvas.height = 0 }
-      if (!blob || blob.size === 0 || blob.type !== mime) throw new Error('导出失败，请降低分辨率重试。')
-      const file = new File([blob], 'life-atlas-' + Date.now() + (mime === 'image/png' ? '.png' : '.jpg'), { type: mime })
-      if (isMobileExport()) setResult({ file, url: URL.createObjectURL(file), width, height })
-      else downloadImage(file)
-      setStatus('图片已生成，请确认实际保存结果。')
-    } catch (error) { setStatus(error instanceof Error ? error.message : '导出失败。') }
-    finally { setBusy(false); lock.current = false }
-  }
-
-  function resetCurrentTemplate() {
-    if (!draft) return
-    if (!window.confirm('恢复当前模板的自动排版？此操作仅清除当前模板的手动调整，保留原始内容和其他模板的调整。')) return
-    setDrafts(old => resetTemplateDraft(old, templateId))
-    setStatus('当前模板已复位，使用最新原始内容重新排版。')
-  }
-
-  if (editing) return <MultiEditor initialDocument={doc} onReturn={next => {
-    setDrafts(old => saveTemplateDraft(old, templateId, next, generated.document))
-    setEditing(false)
-    setStatus('已自动保存当前模板的自由调整，切换模板后仍可恢复。')
+  return <MultiEditor key={templateId + ':' + epoch} unified={{
+    document: doc, templateName: template.name,
+    onElements, onPalette, onField, onAssets, onReplace,
+    fieldValue: field => content[field],
+    templateTools: <>
+      <div className="template-options">{UNIFIED_TEMPLATES.map(t => <button type="button" key={t.id}
+        className={templateId === t.id ? 'template-option active' : 'template-option secondary'}
+        aria-pressed={templateId === t.id} onClick={() => setTemplateId(t.id)}>
+        <span className={'template-mini ' + t.id} aria-hidden="true"><i /><i /><i /></span>
+        <span><strong>{t.name}{layouts[t.id] ? ' · 已调整' : ''}</strong><small>{t.description}</small></span>
+      </button>)}</div>
+      <p className="muted">内容跨模板共享，手动布局各自保存；无需进入另一编辑页面。</p>
+      {layout && <button type="button" className="secondary" onClick={reset}>模板复位</button>}
+    </>,
+    photoTools: <>
+      <p className="muted">素材 {content.photos.length} 张 · 当前模板最多使用 {template.photoLayouts.length} 张；多余素材保留。</p>
+      {content.photos.map((asset, i) => <div className="template-asset" key={asset.id}>
+        <span>照片 {i + 1}{i >= generated.usedPhotos ? '（未排版）' : ''}</span>
+        <button type="button" className="secondary" disabled={i === 0} onClick={() => moveAsset(i, -1)}>↑</button>
+        <button type="button" className="secondary" disabled={i === content.photos.length - 1} onClick={() => moveAsset(i, 1)}>↓</button>
+        <button type="button" className="secondary" onClick={() => removeAsset(asset.id)}>移除</button>
+      </div>)}
+    </>,
+    fieldTools: <>
+      {generated.overflowFields.length > 0 && <p className="template-warning">部分文字可能显示不全，完整原文仍保留。</p>}
+      {(Object.keys(FIELD_LABELS) as RecordField[]).filter(field => layout?.hidden.includes('text:' + field)).map(field =>
+        <button type="button" key={field} className="secondary" onClick={() => setProject(old => ({
+          ...old, layouts: { ...old.layouts, [templateId]: restoreField(old.layouts[templateId], field) },
+        }))}>恢复{FIELD_LABELS[field]}元素</button>)}
+    </>,
   }} />
-
-  const fieldNames = { title: '标题', meta: '日期/地点', body: '正文' }
-  return <main className="studio template-studio" ref={rootRef}>
-    <header className="topbar">
-      <div><span className="eyebrow">LIFE ATLAS / TEMPLATE PROTOTYPE</span><h1>我的生活图鉴</h1></div>
-      <span className="tag">模板 · PoC-03C</span>
-    </header>
-    <div className="workspace">
-      <section className="preview-panel" aria-label="模板作品预览">
-        <div className="panel-head"><h2>{template.name}</h2><span>{doc.width} × {doc.height}</span></div>
-        <div className="preview" ref={previewRef}>
-          <div className="canvas-paper" style={{ width: doc.width * scale, height: doc.height * scale }}>
-            <Stage ref={stageRef} width={doc.width * scale} height={doc.height * scale} scaleX={scale} scaleY={scale}>
-              <Artwork width={doc.width} height={doc.height} palette={doc.palette} elements={doc.elements} />
-            </Stage>
-          </div>
-        </div>
-        <p className="muted">模板自动排版；点击自由调整可使用已验证的焦点编辑功能。</p>
-      </section>
-      <section className="controls template-controls" aria-label="模板创作工具">
-        <div className="panel-head"><h2>快速创作</h2><span>PoC-03C</span></div>
-        <fieldset className="tool-content" disabled={loading || busy}>
-          <div className="tool-group" data-active={tab === 'template'}>
-            <div className="template-options">{TEMPLATES.map(t => <button type="button" key={t.id}
-              className={templateId === t.id ? 'template-option active' : 'template-option secondary'}
-              aria-pressed={templateId === t.id} onClick={() => changeTemplate(t.id)}>
-              <span className={'template-mini ' + t.id} aria-hidden="true"><i /><i /><i /></span>
-              <span><strong>{t.name}{drafts[t.id] ? ' · 已调整' : ''}</strong><small>{t.description}</small></span>
-            </button>)}</div>
-            <p className="muted">切换模板保留全部原始内容和各自的手动调整（当前页面内）。</p>
-            {draft && <button type="button" className="secondary" onClick={resetCurrentTemplate}>模板复位</button>}
-            <button type="button" onClick={() => setTab('content')} className="template-next">填写内容</button>
-          </div>
-          <div className="tool-group" data-active={tab === 'content'}>
-            <label className="file-button">添加照片（可多选）<input type="file" accept="image/*" multiple onChange={importPhotos} /></label>
-            <p className="muted">已导入 {content.photos.length} 张 · 自动排版使用 {generated.usedPhotos} 张</p>
-            {generated.unusedPhotos > 0 && <p className="template-warning">其余 {generated.unusedPhotos} 张仍保留，切换模板或调整照片顺序可使用。</p>}
-            {content.photos.map((asset, i) => <div className="template-asset" key={asset.id}>
-              <span>照片 {i + 1}{i >= generated.usedPhotos ? '（未排版）' : ''}</span>
-              <button type="button" className="secondary" disabled={i === 0} onClick={() => moveAsset(i, -1)}>↑</button>
-              <button type="button" className="secondary" disabled={i === content.photos.length - 1} onClick={() => moveAsset(i, 1)}>↓</button>
-              <button type="button" className="secondary" onClick={() => updateContent({ photos: content.photos.filter(p => p.id !== asset.id) })}>移除</button>
-            </div>)}
-            <TextEntry label="标题" value={content.title} onChange={title => updateContent({ title })} />
-            <div className="two template-meta">
-              <TextEntry label="日期" type="date" value={content.date} onChange={date => { if (validRecordDate(date)) updateContent({ date }) }} />
-              <TextEntry label="地点" value={content.location} onChange={location => updateContent({ location })} />
-            </div>
-            <TextEntry label="正文" multiline value={content.body} onChange={body => updateContent({ body })} />
-            {generated.overflowFields.length > 0 && <p className="template-warning">当前模板 {generated.overflowFields.map(f => fieldNames[f as keyof typeof fieldNames]).join('、')} 可能显示不全；原文仍保留，请换模板、减少内容或自由调整。</p>}
-            {draft && <p className="muted">原始内容自动同步到绑定元素，保留手动排版。独立新增或复制的元素不随原始内容变化。</p>}
-          </div>
-          <div className="tool-group" data-active={tab === 'output'}>
-            <p className="muted">{draft ? '正在预览自由调整后的版式及最新内容。' : '正在预览自动排版结果。'}</p>
-            <button type="button" disabled={!doc.elements.length} onClick={() => setEditing(true)}>{draft ? '继续自由调整' : '自由调整（进阶）'}</button>
-            {draft && <button type="button" className="secondary" onClick={resetCurrentTemplate}>模板复位</button>}
-            <label>导出分辨率<select value={ratio} onChange={e => setRatio(Number(e.target.value))}>
-              {[1, 2, 3].map(n => <option key={n} value={n}>{n}× · {doc.width * n} × {doc.height * n}</option>)}
-            </select></label>
-            <div className="two"><button type="button" disabled={!doc.elements.length} onClick={() => void exportImage('image/png')}>导出 PNG</button>
-              <button type="button" disabled={!doc.elements.length} onClick={() => void exportImage('image/jpeg')}>导出 JPG</button></div>
-            <a className="multi-baseline" href="?mode=multi">旧多图层原型（离开本页会丢失内容）</a>
-          </div>
-        </fieldset>
-        <p className="status" role="status">{loading ? '正在读取照片…' : busy ? '正在生成图片…' : status}</p>
-        <nav className="mobile-tools" aria-label="快速创作步骤">
-          {TABS.map(t => <button type="button" key={t.id} disabled={loading || busy} className={tab === t.id ? 'tool-active' : 'secondary'} onClick={() => setTab(t.id)}>{t.label}</button>)}
-        </nav>
-      </section>
-    </div>
-    {result && <ExportPreview result={result} onDismiss={() => setResult(null)} />}
-  </main>
 }

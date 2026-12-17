@@ -19,3 +19,9 @@
   .multi-focused .controls { max-height: min(calc(var(--visible-height, 100dvh) * 0.35), 300px); }
   .multi-focused .status { display: none; }
 }
+
+/* 03D：统一普通工具入口；焦点编辑时仍隐藏整排基础工具。 */
+.multi-studio .template-options { display: grid; gap: 6px; }
+.multi-studio .template-asset { min-width: 0; }
+.multi-studio .mobile-tools.unified-tools { grid-template-columns: repeat(6, minmax(0, 1fr)); }
+.multi-studio .unified-tools button { padding-inline: 2px; min-width: 0; }
