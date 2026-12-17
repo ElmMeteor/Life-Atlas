@@ -2,7 +2,7 @@ import { useEffect, useRef, useState } from 'react'
 import type { ChangeEvent, PointerEvent as ReactPointerEvent } from 'react'
 import type Konva from 'konva'
 import { Stage, Layer, Group, Rect, Text, Image as CanvasImage } from 'react-konva'
-import { hitsPhoto, movePhoto, transformPhoto } from './photoGesture'
+import { hitsPhoto, movePhoto, pinchZoom, pointerDistance } from './photoGesture'
 import type { Point, Pose } from './photoGesture'
 import './App.css'
 
@@ -12,6 +12,8 @@ const WIDTH = 560
 const HEIGHT = 760
 const PHOTO_W = 464
 const PHOTO_H = 330
+// 坐标记录照片中心；初始显示位置保持不变。
+const INITIAL_POSITION = { x: 48 + PHOTO_W / 2, y: 154 + PHOTO_H / 2 }
 const PALETTES = [
   { name: '暖白', bg: '#f8f4ea', fg: '#303d36', sub: '#69685f' },
   { name: '复古', bg: '#e8d7b7', fg: '#543b28', sub: '#775f46' },
@@ -43,9 +45,12 @@ function App() {
   const stageRef = useRef<Konva.Stage>(null)
   const previewRef = useRef<HTMLDivElement>(null)
   const loadId = useRef(0)
-  // One pointer stream for mouse and touch; no competing Konva drag handler.
+  // 鼠标和触摸统一使用 Pointer Events，避免两套拖动逻辑冲突。
   const pointers = useRef(new Map<number, Point>())
   const activePose = useRef<Pose | null>(null)
+  const pointerType = useRef<string | null>(null)
+  // 双指缩放基准固定；缩放结束后全部抬手才能开始新的拖动。
+  const pinch = useRef<{ distance: number; zoom: number } | null>(null)
   const [scale, setScale] = useState(1)
   const [tool, setTool] = useState<Tool>('photo')
   const [photo, setPhoto] = useState<HTMLImageElement | null>(null)
@@ -55,7 +60,7 @@ function App() {
   const [description, setDescription] = useState('把今天的风景，留给未来的自己。')
   const [paletteIndex, setPaletteIndex] = useState(0)
   const [frame, setFrame] = useState(true)
-  const [position, setPosition] = useState({ x: 48, y: 154 })
+  const [position, setPosition] = useState(INITIAL_POSITION)
   const [zoom, setZoom] = useState(1)
   const [rotation, setRotation] = useState(0)
   const [ratio, setRatio] = useState(2)
@@ -110,10 +115,10 @@ function App() {
       const image = await loadPhoto(file)
       if (id !== loadId.current) return
       setPhoto(image)
-      setPosition({ x: 48, y: 154 })
+      setPosition(INITIAL_POSITION)
       setZoom(1)
       setRotation(0)
-      setStatus('照片已导入：单指拖动，双指缩放、旋转。')
+      setStatus('照片已导入：单指移动，双指缩放，旋转请使用滑块。')
     } catch (error) {
       if (id === loadId.current) setStatus(error instanceof Error ? error.message : '导入失败。')
     } finally {
@@ -121,50 +126,83 @@ function App() {
     }
   }
 
-  // Convert pointer coordinates to the logical 560 × 760 canvas.
+  // 将屏幕触点换算为逻辑画布坐标。
   function logicalPoint(event: ReactPointerEvent<HTMLDivElement>): Point {
     const rect = event.currentTarget.getBoundingClientRect()
     return { x: (event.clientX - rect.left) * WIDTH / rect.width,
       y: (event.clientY - rect.top) * HEIGHT / rect.height }
   }
 
+  // 清除手势状态，避免取消触控或窗口失焦后残留触点。
+  function clearGesture() {
+    pointers.current.clear()
+    activePose.current = null
+    pointerType.current = null
+    pinch.current = null
+  }
+
+  useEffect(() => {
+    function clearOnBlur() {
+      pointers.current.clear()
+      activePose.current = null
+      pointerType.current = null
+      pinch.current = null
+    }
+    window.addEventListener('blur', clearOnBlur)
+    return () => window.removeEventListener('blur', clearOnBlur)
+  }, [])
+
   function startGesture(event: ReactPointerEvent<HTMLDivElement>) {
     if (event.pointerType === 'mouse' && event.button !== 0) return
     const points = pointers.current
-    if (points.size >= 2 || points.has(event.pointerId)) return
+    if (points.has(event.pointerId)) return
+    // 新的主触点意味着新的触摸序列，不能继承上一次遗留的触点。
+    if (event.pointerType === 'touch' && event.isPrimary && pointerType.current === 'touch') clearGesture()
+    if (points.size >= 2 || (pinch.current && points.size > 0)) return
     const p = logicalPoint(event)
     if (points.size === 0) {
+      if (event.pointerType === 'touch' && !event.isPrimary) return
       const pose = { ...position, zoom, rotation }
       if (!hitsPhoto(p, pose, PHOTO_W, PHOTO_H, frame ? 9 : 0)) return
       activePose.current = pose
-    } else if (event.pointerType !== 'touch') return
-    // Capture keeps the drag stable when the finger moves outside the canvas.
+      pointerType.current = event.pointerType
+    } else if (event.pointerType !== 'touch' || pointerType.current !== 'touch') return
+
     event.currentTarget.setPointerCapture(event.pointerId)
     points.set(event.pointerId, p)
+    if (points.size === 2 && activePose.current) {
+      const [a, b] = [...points.values()]
+      pinch.current = { distance: pointerDistance(a, b), zoom: activePose.current.zoom }
+    }
     event.preventDefault()
   }
 
   function updateGesture(event: ReactPointerEvent<HTMLDivElement>) {
     const points = pointers.current
     const pose = activePose.current
-    if (!pose || !points.has(event.pointerId)) return
-    const before = [...points.values()]
-    points.set(event.pointerId, logicalPoint(event))
-    const after = [...points.values()]
-    const next = before.length === 2
-      ? transformPhoto(pose, before[0], before[1], after[0], after[1])
-      : movePhoto(pose, before[0], after[0])
-    activePose.current = next
-    setPosition({ x: next.x, y: next.y })
-    setZoom(next.zoom)
-    setRotation(next.rotation)
+    const before = points.get(event.pointerId)
+    if (!pose || !before) return
+    const after = logicalPoint(event)
+    points.set(event.pointerId, after)
+
+    if (points.size === 2 && pinch.current) {
+      // 双指只改变缩放比例，不计算两指中点或角度。
+      const [a, b] = [...points.values()]
+      const nextZoom = pinchZoom(pinch.current.zoom, pinch.current.distance, a, b)
+      activePose.current = { ...pose, zoom: nextZoom }
+      setZoom(nextZoom)
+    } else if (points.size === 1 && !pinch.current) {
+      // 单指只移动照片，不写入缩放或旋转属性。
+      const next = movePhoto(pose, before, after)
+      activePose.current = next
+      setPosition({ x: next.x, y: next.y })
+    }
     event.preventDefault()
   }
 
   function endGesture(event: ReactPointerEvent<HTMLDivElement>) {
-    // Rebase naturally to the remaining pointer, without a jump on finger lift.
     if (!pointers.current.delete(event.pointerId)) return
-    if (pointers.current.size === 0) activePose.current = null
+    if (pointers.current.size === 0) clearGesture()
   }
 
   // 等比裁切到相框，原始照片不进行覆盖或修改。
@@ -203,8 +241,8 @@ function App() {
   return (
     <main className="studio" ref={studioRef}>
       <header className="topbar">
-        <div><span className="eyebrow">LIFE ATLAS / TECHNICAL PROTOTYPE 01C</span><h1>我的生活图鉴</h1></div>
-        <span className="tag">照片纪念卡 · PoC</span>
+        <div><span className="eyebrow">LIFE ATLAS / TECHNICAL PROTOTYPE 01D</span><h1>我的生活图鉴</h1></div>
+        <span className="tag">照片纪念卡 · PoC-01D</span>
       </header>
       <div className="workspace">
         <section className="preview-panel" aria-label="作品预览">
@@ -221,7 +259,7 @@ function App() {
                   <Text x={48} y={75} width={464} height={65} text={title} fontSize={33} fontStyle="bold" fill={palette.fg} fontFamily={FONT} ellipsis />
                 </Layer>
                 <Layer>
-                  <Group x={position.x} y={position.y} scaleX={zoom} scaleY={zoom} rotation={rotation}>
+                  <Group x={position.x} y={position.y} scaleX={zoom} scaleY={zoom} rotation={rotation} offsetX={PHOTO_W / 2} offsetY={PHOTO_H / 2}>
                     {frame && <Rect x={-9} y={-9} width={PHOTO_W + 18} height={PHOTO_H + 18} fill="#ffffff" shadowColor="#000000" shadowOpacity={0.16} shadowBlur={12} shadowOffsetY={5} />}
                     {photo ? <CanvasImage image={photo} width={PHOTO_W} height={PHOTO_H} crop={crop} /> : <>
                       <Rect width={PHOTO_W} height={PHOTO_H} fill="#a9b9b4" />
@@ -239,7 +277,7 @@ function App() {
               </Stage>
             </div>
           </div>
-          <p className="muted">鼠标或单指拖动照片，双指缩放和旋转照片。此原型采用固定卡片画布，文字超过显示范围时会截断。</p>
+          <p className="muted">鼠标或单指只移动照片，双指只缩放，旋转使用滑块。此原型采用固定卡片画布，文字超过显示范围时会截断。</p>
         </section>
         <section className="controls" aria-label="编辑工具">
           <div className="panel-head"><h2>编辑作品</h2><span>01</span></div>
@@ -248,7 +286,7 @@ function App() {
               <label className="file-button">导入本地照片<input type="file" accept="image/*" onChange={importPhoto} /></label>
               <label>照片缩放 <span className="value">{Math.round(zoom * 100)}%</span><input type="range" min={0.35} max={1.4} step={0.05} value={zoom} onChange={e => setZoom(Number(e.target.value))} /></label>
               <label>照片旋转 <span className="value">{Math.round(rotation)}°</span><input type="range" min={-35} max={35} value={rotation} onChange={e => setRotation(Number(e.target.value))} /></label>
-              <button type="button" className="secondary" onClick={() => { setPosition({ x: 48, y: 154 }); setZoom(1); setRotation(0) }}>恢复照片位置</button>
+              <button type="button" className="secondary" onClick={() => { setPosition(INITIAL_POSITION); setZoom(1); setRotation(0) }}>恢复照片位置</button>
             </div>
             <div className="tool-group" data-active={tool === 'text'}>
               <label>标题<input value={title} onChange={e => setTitle(e.target.value)} maxLength={50} /></label>
