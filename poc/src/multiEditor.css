@@ -12,3 +12,10 @@
 .multi-focus-bar { display: flex; align-items: center; justify-content: space-between; gap: 6px; min-height: 44px; flex: none; }
 .multi-focus-bar span { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 12px; font-weight: 600; }
 .multi-focus-bar button { min-height: 44px; flex: none; }
+/* 02C：编辑状态只渲染专属工具，普通工具不占空间。 */
+.multi-three { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 6px; }
+.multi-three button { min-width: 0; padding-inline: 4px; }
+@media (max-width: 760px) {
+  .multi-focused .controls { max-height: min(calc(var(--visible-height, 100dvh) * 0.35), 300px); }
+  .multi-focused .status { display: none; }
+}

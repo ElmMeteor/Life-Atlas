@@ -2,9 +2,9 @@ import { useEffect, useRef, useState } from 'react'
 import type { ChangeEvent, PointerEvent as ReactPointerEvent } from 'react'
 import type Konva from 'konva'
 import { Stage, Layer, Group, Rect, Text, Image as CanvasImage } from 'react-konva'
-import { movePhoto, pinchZoom, pointerDistance } from './photoGesture'
+import { movePhoto, pointerDistance } from './photoGesture'
 import type { Point, Pose } from './photoGesture'
-import { copyElement, focusOpacity, hitElement, initialCenter, isDoubleTap, isTapMovement, layerLabel, patchPose, photoSize, recoverCenter, removeElement, reorderElement, withFullOpacity } from './editorModel'
+import { copyElement, focusOpacity, freePinchZoom, hitElement, initialCenter, isDoubleTap, isTapMovement, layerLabel, normalizeRotation, patchPose, photoSize, recoverCenter, removeElement, reorderElement, safeZoom, withFullOpacity } from './editorModel'
 import type { EditorElement, OrderAction, PhotoElement, Tap, TextElement } from './editorModel'
 import { ExportPreview } from './ExportPreview'
 import type { ExportResult } from './ExportPreview'
@@ -30,7 +30,7 @@ const TOOLS = [
 type Tool = (typeof TOOLS)[number]['id']
 
 // PoC 内存策略：长边最多 2048 像素的工作位图，原始文件不被修改。
-// 当前单元素最大导出宽度 320×1.4×3，预留足够像素；正式素材保真与持久化后续验证。
+// 自由放大不增加工作位图像素，过度放大可能模糊；原始素材保真与持久化后续验证。
 function loadPhoto(file: File): Promise<HTMLImageElement | HTMLCanvasElement> {
   return new Promise((resolve, reject) => {
     const url = URL.createObjectURL(file)
@@ -165,8 +165,9 @@ export default function MultiEditor() {
     return () => window.removeEventListener('blur', clearOnBlur)
   }, [])
 
-  // 图层列表或明确的进入编辑按钮可切换目标，画布手势不能切换焦点。
+  // 只允许普通模式进入焦点；编辑中不能通过其他入口切换目标。
   function choose(id: string | null) {
+    if (focusId) return
     clearGesture()
     setSelectedId(id)
     setFocusId(id)
@@ -179,16 +180,16 @@ export default function MultiEditor() {
   }
 
   function restoreCenter() {
-    if (!selectedId) return
+    if (!focusId) return
     clearGesture()
-    setElements(old => recoverCenter(old, selectedId, WIDTH, HEIGHT))
+    setElements(old => recoverCenter(old, focusId, WIDTH, HEIGHT))
     setStatus('已将选中元素恢复至画布中心，大小、角度及层级保持不变。')
   }
 
   async function importPhotos(event: ChangeEvent<HTMLInputElement>) {
     const files = Array.from(event.currentTarget.files ?? [])
     event.currentTarget.value = ''
-    if (!files.length || importLock.current || exportLock.current) return
+    if (focusId || !files.length || importLock.current || exportLock.current) return
     importLock.current = true
     clearGesture()
     setLoading(true)
@@ -221,6 +222,7 @@ export default function MultiEditor() {
   }
 
   function addText() {
+    if (focusId) return
     clearGesture()
     const id = 'element-' + ++idSequence.current
     const item: TextElement = { id, kind: 'text', name: '文字 ' + idSequence.current, text: '请输入文字',
@@ -233,31 +235,35 @@ export default function MultiEditor() {
   }
 
   function updateSelectedPose(patch: Partial<Pose>) {
-    if (!selectedId) return
+    if (!focusId) return
     clearGesture()
-    setElements(old => patchPose(old, selectedId, patch))
+    setElements(old => old.map(item => item.id === focusId ? {
+      ...item, ...patch,
+      zoom: patch.zoom === undefined ? item.zoom : safeZoom(patch.zoom, item.zoom),
+      rotation: patch.rotation === undefined ? item.rotation : normalizeRotation(patch.rotation, item.rotation),
+    } : item))
   }
 
   function changeText(text: string) {
-    if (!selectedId) return
+    if (!focusId) return
     clearGesture()
-    setElements(old => old.map(item => item.id === selectedId && item.kind === 'text' ? { ...item, text } : item))
+    setElements(old => old.map(item => item.id === focusId && item.kind === 'text' ? { ...item, text } : item))
   }
 
   function changeFrame(frame: boolean) {
-    if (!selectedId) return
+    if (!focusId) return
     clearGesture()
-    setElements(old => old.map(item => item.id === selectedId && item.kind === 'photo' ? { ...item, frame } : item))
+    setElements(old => old.map(item => item.id === focusId && item.kind === 'photo' ? { ...item, frame } : item))
   }
 
   function reorder(action: OrderAction) {
-    if (!selectedId) return
+    if (!focusId) return
     clearGesture()
-    setElements(old => reorderElement(old, selectedId, action))
+    setElements(old => reorderElement(old, focusId, action))
   }
 
   function duplicate() {
-    if (!selected) return
+    if (!focused || !selected) return
     clearGesture()
     const copy = copyElement(selected, 'element-' + ++idSequence.current)
     setElements(old => [...old, copy])
@@ -267,7 +273,7 @@ export default function MultiEditor() {
   }
 
   function remove() {
-    if (!selected) return
+    if (!focused || !selected) return
     clearGesture()
     const rest = removeElement(elements, selected.id)
     setElements(rest)
@@ -335,7 +341,7 @@ export default function MultiEditor() {
     points.set(event.pointerId, after)
     if (points.size === 2 && pinch.current) {
       const [a, b] = [...points.values()]
-      const zoom = pinchZoom(pinch.current.zoom, pinch.current.distance, a, b)
+      const zoom = freePinchZoom(pinch.current.zoom, pinch.current.distance, a, b)
       active.pose = { ...active.pose, zoom }
       setElements(old => patchPose(old, active.id, { zoom }))
     } else if (points.size === 1 && !pinch.current) {
@@ -379,7 +385,7 @@ export default function MultiEditor() {
 
   async function exportImage(mimeType: 'image/png' | 'image/jpeg') {
     const stage = stageRef.current
-    if (!stage || exportLock.current || importLock.current || !elements.length) return
+    if (focusId || !stage || exportLock.current || importLock.current || !elements.length) return
     clearGesture()
     exportLock.current = true
     setBusy(true)
@@ -411,10 +417,10 @@ export default function MultiEditor() {
   }
 
   return (
-    <main className="studio multi-studio" ref={studioRef}>
+    <main className={focused ? 'studio multi-studio multi-focused' : 'studio multi-studio'} ref={studioRef}>
       <header className="topbar">
-        <div><span className="eyebrow">LIFE ATLAS / TECHNICAL PROTOTYPE 02B</span><h1>我的生活图鉴</h1></div>
-        <span className="tag">多图层 · PoC-02B</span>
+        <div><span className="eyebrow">LIFE ATLAS / TECHNICAL PROTOTYPE 02C</span><h1>我的生活图鉴</h1></div>
+        <span className="tag">多图层 · PoC-02C</span>
       </header>
       <div className="workspace">
         <section className="preview-panel" aria-label="作品预览">
@@ -452,13 +458,44 @@ export default function MultiEditor() {
           <p className="muted">双击元素或从图层列表选择进入焦点编辑；单指移动，双指缩放，旋转用滑块。点击完成退出焦点。</p>
         </section>
         <section className="controls" aria-label="编辑工具">
-          <div className="panel-head"><h2>编辑作品</h2><span>02B</span></div>
+          <div className="panel-head"><h2>编辑作品</h2><span>02C</span></div>
           <div className="multi-focus-bar">
             <span>{focused && selected ? '正在编辑：' + layerLabel(selected) : selected ? '已选中：' + layerLabel(selected) : '双击元素进入焦点编辑'}</span>
             {focused ? <button type="button" disabled={loading || busy} onClick={finishFocus}>完成编辑</button> :
               <button type="button" className="secondary" disabled={!selected || loading || busy} onClick={() => choose(selectedId)}>进入编辑</button>}
           </div>
           <fieldset className="tool-content" disabled={loading || busy}>
+            {focused ? <>
+              {focused && selected && <div className="tool-group" data-active="true">
+                <button type="button" className="secondary" onClick={restoreCenter}>恢复至画布中心</button>
+                {selected.kind === 'text' && <label>文字内容<textarea rows={3} maxLength={180}
+                  value={selected.text} onChange={e => changeText(e.target.value)} /></label>}
+                {selected.kind === 'photo' && <label className="inline"><input type="checkbox" checked={selected.frame}
+                  onChange={e => changeFrame(e.target.checked)} /> 白色相框</label>}
+                <label>元素缩放 <span className="value">{Number((selected.zoom * 100).toPrecision(4))}%</span></label>
+                <div className="multi-three">
+                  <button type="button" className="secondary" onClick={() => updateSelectedPose({ zoom: selected.zoom / 1.25 })}>缩小</button>
+                  <button type="button" className="secondary" onClick={() => updateSelectedPose({ zoom: 1 })}>100% 复位</button>
+                  <button type="button" className="secondary" onClick={() => updateSelectedPose({ zoom: selected.zoom * 1.25 })}>放大</button>
+                </div>
+                <label>元素旋转 <span className="value">{Math.round(selected.rotation)}°</span>
+                  <input type="range" min={0} max={359} step={1} value={selected.rotation}
+                    onChange={e => updateSelectedPose({ rotation: Number(e.target.value) })} /></label>
+                <div className="multi-three">
+                  <button type="button" className="secondary" onClick={() => updateSelectedPose({ rotation: selected.rotation - 90 })}>左转90°</button>
+                  <button type="button" className="secondary" onClick={() => updateSelectedPose({ rotation: 0 })}>角度复位</button>
+                  <button type="button" className="secondary" onClick={() => updateSelectedPose({ rotation: selected.rotation + 90 })}>右转90°</button>
+                </div>
+                <div className="two">
+                  <button type="button" className="secondary" disabled={selectedIndex === elements.length - 1} onClick={() => reorder('up')}>上移一层</button>
+                  <button type="button" className="secondary" disabled={selectedIndex === 0} onClick={() => reorder('down')}>下移一层</button>
+                  <button type="button" className="secondary" disabled={selectedIndex === elements.length - 1} onClick={() => reorder('top')}>置顶</button>
+                  <button type="button" className="secondary" disabled={selectedIndex === 0} onClick={() => reorder('bottom')}>置底</button>
+                  <button type="button" className="secondary" onClick={duplicate}>复制元素</button>
+                  <button type="button" className="secondary" onClick={remove}>删除元素</button>
+                </div>
+              </div>}
+            </> : <>
             <div className="tool-group" data-active={tool === 'photo'}>
               <label className="file-button">添加照片（可多选）<input type="file" accept="image/*" multiple onChange={importPhotos} /></label>
               <p className="muted">多次添加不会替换旧照片。工作位图长边最多 2048 像素，原文件不修改。</p>
@@ -468,34 +505,14 @@ export default function MultiEditor() {
             </div>
             <div className="tool-group" data-active={tool === 'layers'}>
               <label>图层（从上到下）
-                <select value={selectedId ?? ''} onChange={e => choose(e.target.value || null)}>
-                  <option value="">未选择元素</option>
+                <select value="" onChange={e => choose(e.target.value || null)}>
+                  <option value="">选择元素进入编辑</option>
                   {[...elements].reverse().map(item => <option key={item.id} value={item.id}>
                     {layerLabel(item)}
                   </option>)}
                 </select>
               </label>
-              {selected && <>
-                <button type="button" className="secondary" onClick={restoreCenter}>恢复至画布中心</button>
-                {selected.kind === 'text' && <label>文字内容<textarea rows={3} maxLength={180}
-                  value={selected.text} onChange={e => changeText(e.target.value)} /></label>}
-                {selected.kind === 'photo' && <label className="inline"><input type="checkbox" checked={selected.frame}
-                  onChange={e => changeFrame(e.target.checked)} /> 白色相框</label>}
-                <label>元素缩放 <span className="value">{Math.round(selected.zoom * 100)}%</span>
-                  <input type="range" min={0.35} max={1.4} step={0.01} value={selected.zoom}
-                    onChange={e => updateSelectedPose({ zoom: Number(e.target.value) })} /></label>
-                <label>元素旋转 <span className="value">{Math.round(selected.rotation)}°</span>
-                  <input type="range" min={-35} max={35} step={1} value={selected.rotation}
-                    onChange={e => updateSelectedPose({ rotation: Number(e.target.value) })} /></label>
-                <div className="two">
-                  <button type="button" className="secondary" disabled={selectedIndex === elements.length - 1} onClick={() => reorder('up')}>上移一层</button>
-                  <button type="button" className="secondary" disabled={selectedIndex === 0} onClick={() => reorder('down')}>下移一层</button>
-                  <button type="button" className="secondary" disabled={selectedIndex === elements.length - 1} onClick={() => reorder('top')}>置顶</button>
-                  <button type="button" className="secondary" disabled={selectedIndex === 0} onClick={() => reorder('bottom')}>置底</button>
-                  <button type="button" className="secondary" onClick={duplicate}>复制元素</button>
-                  <button type="button" className="secondary" onClick={remove}>删除元素</button>
-                </div>
-              </>}
+
             </div>
             <div className="tool-group" data-active={tool === 'style'}>
               <fieldset><legend>背景风格</legend><div className="swatches">{PALETTES.map((p, i) =>
@@ -513,14 +530,15 @@ export default function MultiEditor() {
                 <button type="button" disabled={!elements.length} onClick={() => void exportImage('image/jpeg')}>导出 JPG</button>
               </div>
             </div>
+            </>}
           </fieldset>
           <p className="status" role="status">{loading ? '正在顺序读取照片…' : busy ? '正在生成图片…' : status}</p>
           <p className="muted">技术验证版：刷新或离开页面会清除未导出的编辑内容。尚未接入本地数据库或 PWA。</p>
-          <nav className="mobile-tools" aria-label="手机编辑工具">
+          {!focused && <nav className="mobile-tools" aria-label="手机编辑工具">
             {TOOLS.map(item => <button type="button" key={item.id} disabled={loading || busy}
               className={tool === item.id ? 'tool-active' : 'secondary'} aria-pressed={tool === item.id}
               onClick={() => { clearGesture(); setTool(item.id) }}>{item.label}</button>)}
-          </nav>
+          </nav>}
         </section>
       </div>
       {exportResult && <ExportPreview result={exportResult} onDismiss={() => setExportResult(null)} />}

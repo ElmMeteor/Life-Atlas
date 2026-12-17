@@ -1,5 +1,5 @@
 // PoC-02：元素数组由底到顶排列，位置统一表示元素中心。
-import { hitsPhoto } from './photoGesture.ts'
+import { hitsPhoto, pointerDistance } from './photoGesture.ts'
 import type { Point, Pose } from './photoGesture.ts'
 
 type BaseElement = Pose & { id: string; name: string; width: number; height: number }
@@ -88,4 +88,28 @@ export function withFullOpacity<T>(nodes: OpacityNode[], render: () => T): T {
   } finally {
     for (const { node, previous } of changed) node.opacity(previous)
   }
+}
+
+// 02C：取消业务缩放上下限。仅在极端数值处保护 Canvas、CSS 和除法运算。
+// 这些是数值保护阈值，不是产品允许尺寸或已经实测的性能上限。
+const MIN_RENDER_ZOOM = 0.000001
+const MAX_RENDER_ZOOM = 10000
+
+export function safeZoom(value: number, fallback: number): number {
+  if (!Number.isFinite(value) || value <= 0) return fallback
+  return Math.max(MIN_RENDER_ZOOM, Math.min(MAX_RENDER_ZOOM, value))
+}
+
+// 单照片验收基线仍使用原 pinchZoom；多元素采用独立的自由缩放规则。
+export function freePinchZoom(startZoom: number, startDistance: number, a: Point, b: Point): number {
+  if (!Number.isFinite(startDistance) || startDistance < 2) return startZoom
+  const distance = pointerDistance(a, b)
+  if (!Number.isFinite(distance)) return startZoom
+  return safeZoom(Math.max(MIN_RENDER_ZOOM, startZoom * distance / startDistance), startZoom)
+}
+
+// 角度取模只统一数据表示，不限制实际旋转方向或圈数。
+export function normalizeRotation(value: number, fallback = 0): number {
+  if (!Number.isFinite(value)) return fallback
+  return ((value % 360) + 360) % 360
 }

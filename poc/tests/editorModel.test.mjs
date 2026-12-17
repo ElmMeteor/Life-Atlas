@@ -1,6 +1,6 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import { copyElement, focusOpacity, hitElement, initialCenter, isDoubleTap, isTapMovement, layerLabel, patchPose, photoSize, recoverCenter, removeElement, reorderElement, withFullOpacity } from '../src/editorModel.ts'
+import { copyElement, focusOpacity, freePinchZoom, hitElement, initialCenter, isDoubleTap, isTapMovement, layerLabel, normalizeRotation, patchPose, photoSize, recoverCenter, removeElement, reorderElement, safeZoom, withFullOpacity } from '../src/editorModel.ts'
 import { movePhoto, pinchZoom } from '../src/photoGesture.ts'
 
 const item = (id, x = 100, y = 100) => ({ id, name: id, kind: 'text', text: id, x, y, width: 80, height: 60, zoom: 1, rotation: 0 })
@@ -109,4 +109,38 @@ test('同步导出始终恢复全部不透明度，成功或异常后预览均�
   assert.deepEqual(nodes.map(node => node.opacity()), [1, 0.3])
   assert.throws(() => withFullOpacity(nodes, () => { throw Error('模拟导出失败') }))
   assert.deepEqual(nodes.map(node => node.opacity()), [1, 0.3])
+})
+
+test('自由缩放跨越旧上限和下限，多次操作持续累乘', () => {
+  const a = { x: 0, y: 0 }
+  assert.equal(freePinchZoom(1, 100, a, { x: 500, y: 0 }), 5)
+  assert.equal(freePinchZoom(5, 100, a, { x: 500, y: 0 }), 25)
+  assert.equal(freePinchZoom(1, 100, a, { x: 10, y: 0 }), 0.1)
+  assert.equal(freePinchZoom(0.1, 100, a, { x: 10, y: 0 }), 0.01)
+  assert.equal(freePinchZoom(1, 100, a, { x: 0, y: 100 }), 1)
+})
+test('自由缩放数值保护不允许零、负值或非有限数，触点重合不产生零缩放', () => {
+  for (const v of [0, -1, Infinity, NaN]) assert.equal(safeZoom(v, 2), 2)
+  assert.equal(safeZoom(50, 1), 50)
+  assert.equal(safeZoom(0.001, 1), 0.001)
+  assert.equal(safeZoom(1e100, 1), 10000)
+  assert.equal(safeZoom(1e-100, 1), 0.000001)
+  assert.equal(freePinchZoom(1, 100, { x: 0, y: 0 }, { x: 0, y: 0 }), 0.000001)
+  assert.equal(freePinchZoom(2, 0, { x: 0, y: 0 }, { x: 50, y: 0 }), 2)
+})
+test('角度可以反复正反旋转，取模保持等效角度', () => {
+  assert.equal(normalizeRotation(450), 90)
+  assert.equal(normalizeRotation(-90), 270)
+  assert.equal(normalizeRotation(720), 0)
+  assert.equal(normalizeRotation(-721), 359)
+  assert.equal(normalizeRotation(NaN, 35), 35)
+})
+test('缩放及角度独立复位，不修改位置和其他元素', () => {
+  const a = { ...item('a'), zoom: 25, rotation: 270 }
+  const b = item('b')
+  const sizeReset = patchPose([a, b], 'a', { zoom: 1 })
+  assert.deepEqual(sizeReset[0], { ...a, zoom: 1 })
+  const angleReset = patchPose(sizeReset, 'a', { rotation: 0 })
+  assert.deepEqual(angleReset[0], { ...a, zoom: 1, rotation: 0 })
+  assert.equal(angleReset[1], b)
 })
