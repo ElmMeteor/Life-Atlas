@@ -11,7 +11,7 @@ import type { ExportResult } from './ExportPreview'
 import './App.css'
 import './multiEditor.css'
 import { TextEntry } from './TextEntry'
-import { loadPhoto, isMobileExport, downloadImage } from './imageIO'
+import { loadPhoto, isMobileExport, downloadImage, createExportFile } from './imageIO'
 import { Artwork } from './Artwork'
 import type { Asset, EditorDocument, Palette } from './templateModel'
 import { boundField, boundPhoto, FIELD_LABELS } from './unifiedModel'
@@ -407,7 +407,7 @@ export default function MultiEditor({ initialDocument, onReturn, unified }: Prop
         canvas.height = 0
       }
       if (!blob || blob.size === 0 || blob.type !== mimeType) throw new Error('图片生成失败，请降低分辨率后重试。')
-      const file = new File([blob], 'life-atlas-' + Date.now() + (mimeType === 'image/png' ? '.png' : '.jpg'), { type: mimeType })
+      const file = createExportFile(blob, mimeType)
       if (isMobileExport()) {
         setExportResult({ file, url: URL.createObjectURL(file), width: WIDTH * ratio, height: HEIGHT * ratio })
         setStatus('图片已生成，请长按保存或使用系统分享。')

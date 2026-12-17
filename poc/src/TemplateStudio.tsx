@@ -3,7 +3,7 @@ import MultiEditor from './MultiEditor'
 import { localDate } from './templateModel'
 import type { Asset, Palette } from './templateModel'
 import type { EditorElement } from './editorModel'
-import { captureLayout, FIELD_LABELS, generateUnified, materializeLayout, replaceAsset, resetLayout, restoreField, UNIFIED_TEMPLATES, updateField } from './unifiedModel'
+import { appendBlankPhotos, captureLayout, FIELD_LABELS, generateUnified, materializeLayout, replaceAsset, resetLayout, restoreField, UNIFIED_TEMPLATES, updateField } from './unifiedModel'
 import type { Project, RecordField } from './unifiedModel'
 import './templateStudio.css'
 
@@ -23,7 +23,7 @@ export default function TemplateStudio() {
   // 手势与所有普通编辑操作直接更新当前模板布局，不需要保存整份作品快照。
   function onElements(update: (old: EditorElement[]) => EditorElement[]) {
     setProject(old => {
-      const base = generateUnified(old.content, template).document
+      const base = old.content === content ? generated.document : generateUnified(old.content, template).document
       const previous = old.layouts[templateId]
       const current = materializeLayout(base, previous)
       return { ...old, layouts: { ...old.layouts, [templateId]: captureLayout(base, update(current.elements), previous) } }
@@ -31,7 +31,7 @@ export default function TemplateStudio() {
   }
   function onPalette(palette: Palette) {
     setProject(old => {
-      const base = generateUnified(old.content, template).document
+      const base = old.content === content ? generated.document : generateUnified(old.content, template).document
       const previous = old.layouts[templateId] ?? captureLayout(base, base.elements)
       return { ...old, layouts: { ...old.layouts, [templateId]: { ...previous, palette } } }
     })
@@ -40,7 +40,14 @@ export default function TemplateStudio() {
     setProject(old => ({ ...old, content: updateField(old.content, field, value) }))
   }
   function onAssets(assets: Asset[]) {
-    setProject(old => ({ ...old, content: { ...old.content, photos: [...old.content.photos, ...assets] } }))
+    setProject(old => {
+      const next = { ...old, content: { ...old.content, photos: [...old.content.photos, ...assets] } }
+      if (templateId !== 'blank') return next
+      const base = generateUnified(old.content, template).document
+      const previous = old.layouts[templateId]
+      const elements = appendBlankPhotos(materializeLayout(base, previous).elements, assets)
+      return { ...next, layouts: { ...old.layouts, [templateId]: captureLayout(base, elements, previous) } }
+    })
   }
   function onReplace(index: number, asset: Asset) {
     setProject(old => ({ ...old, content: replaceAsset(old.content, index, asset) }))
@@ -80,11 +87,13 @@ export default function TemplateStudio() {
       {layout && <button type="button" className="secondary" onClick={reset}>模板复位</button>}
     </>,
     photoTools: <>
-      <p className="muted">素材 {content.photos.length} 张 · 当前模板最多使用 {template.photoLayouts.length} 张；多余素材保留。</p>
+      <p className="muted">素材 {content.photos.length} 张 · {templateId === 'blank' ? '可将共享素材添加到空白画布。' : '当前模板最多使用 ' + template.photoLayouts.length + ' 张；多余素材保留。'}</p>
       {content.photos.map((asset, i) => <div className="template-asset" key={asset.id}>
-        <span>照片 {i + 1}{i >= generated.usedPhotos ? '（未排版）' : ''}</span>
-        <button type="button" className="secondary" disabled={i === 0} onClick={() => moveAsset(i, -1)}>↑</button>
-        <button type="button" className="secondary" disabled={i === content.photos.length - 1} onClick={() => moveAsset(i, 1)}>↓</button>
+        <span>照片 {i + 1}{templateId !== 'blank' && i >= generated.usedPhotos ? '（未排版）' : ''}</span>
+        {templateId === 'blank' ? <button type="button" className="secondary" onClick={() => onElements(old => appendBlankPhotos(old, [asset]))}>添加</button> : <>
+          <button type="button" className="secondary" disabled={i === 0} onClick={() => moveAsset(i, -1)}>↑</button>
+          <button type="button" className="secondary" disabled={i === content.photos.length - 1} onClick={() => moveAsset(i, 1)}>↓</button>
+        </>}
         <button type="button" className="secondary" onClick={() => removeAsset(asset.id)}>移除</button>
       </div>)}
     </>,

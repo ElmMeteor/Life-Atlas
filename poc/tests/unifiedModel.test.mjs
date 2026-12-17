@@ -1,6 +1,6 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import { UNIFIED_TEMPLATES, generateUnified, materializeLayout, captureLayout, updateField, replaceAsset, resetLayout, boundField, restoreField } from '../src/unifiedModel.ts'
+import { UNIFIED_TEMPLATES, generateUnified, materializeLayout, captureLayout, updateField, replaceAsset, resetLayout, boundField, restoreField, appendBlankPhotos } from '../src/unifiedModel.ts'
 const assets = [0,1,2].map(n=>({id:'asset-'+n,file:{},image:{width:4000,height:3000}}))
 const content = {title:'原始',date:'2026-12-17',location:'福冈',body:'正文',photos:assets}
 const base = (c=content,i=0)=>generateUnified(c,UNIFIED_TEMPLATES[i]).document
@@ -70,4 +70,14 @@ test('新素材进入未调整槽位的自动排版，已有手动变换保留',
   assert.equal(d.elements.filter(e=>e.kind==='photo').length,3)
   assert.equal(find(d,'text:title').x,31)
   assert.equal(new Set(d.elements.map(e=>e.id)).size,d.elements.length)
+})
+
+test('空白画布没有预置元素，可复用共享素材生成独立照片',()=>{
+  const b=base(content,3)
+  assert.equal(b.elements.length,0)
+  const items=appendBlankPhotos([],assets)
+  const l=captureLayout(b,items)
+  assert.equal(materializeLayout(b,l).elements.length,3)
+  assert.ok(items.every(e=>!e.sourceKey))
+  assert.equal(new Set(appendBlankPhotos(items,assets).map(e=>e.id)).size,6)
 })

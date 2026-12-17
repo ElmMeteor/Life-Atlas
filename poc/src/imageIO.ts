@@ -52,3 +52,8 @@ export function downloadImage(file: File) {
   }
 }
 
+
+// 仅在用户触发导出后调用；时间戳不参与 React 渲染。
+export function createExportFile(blob: Blob, mimeType: 'image/png' | 'image/jpeg'): File {
+  return new File([blob], 'life-atlas-' + Date.now() + (mimeType === 'image/png' ? '.png' : '.jpg'), { type: mimeType })
+}

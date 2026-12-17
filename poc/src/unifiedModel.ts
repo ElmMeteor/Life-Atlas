@@ -1,6 +1,7 @@
 // PoC-03D：共享内容只有一份；模板只存布局差异、顺序、隐藏状态和独立元素。
 import { createTemplateDocument, TEMPLATES, validRecordDate } from './templateModel.ts'
 import type { Asset, EditorDocument, Palette, RecordContent, Template } from './templateModel.ts'
+import { initialCenter, photoSize } from './editorModel.ts'
 import type { EditorElement, PhotoElement, TextElement } from './editorModel.ts'
 
 export type RecordField = 'title' | 'date' | 'location' | 'body'
@@ -24,6 +25,10 @@ export const UNIFIED_TEMPLATES: Template[] = TEMPLATES.map(t => ({
       width: s.width - Math.floor(s.width * 0.44) - 8, align: 'left' as const },
   ]),
 }))
+UNIFIED_TEMPLATES.push({
+  id: 'blank', name: '空白画布', description: '竖版 · 从零自由创作', width: 560, height: 760,
+  palette: { name: '暖白', bg: '#f7f3e9', fg: '#344b41' }, photoLayouts: [], textSlots: [],
+})
 
 // 绑定元素只保存允许手动改变的布局属性，不存文字或位图。
 type Geometry = Pick<EditorElement, 'x' | 'y' | 'width' | 'height' | 'zoom' | 'rotation'> &
@@ -117,4 +122,14 @@ export function resetLayout(layouts: Layouts, id: string): Layouts {
 export function restoreField(layout: TemplateLayout | undefined, field: RecordField): TemplateLayout | undefined {
   if (!layout) return layout
   return { ...layout, hidden: layout.hidden.filter(key => key !== 'text:' + field) }
+}
+
+// 空白画布使用独立元素；可以显式将共享素材添加到画布，不影响其他模板。
+export function appendBlankPhotos(elements: EditorElement[], assets: Asset[]): EditorElement[] {
+  let n = Math.max(1000, ...elements.map(e => Number(e.id.slice(8)) || 0))
+  return [...elements, ...assets.map((asset, i): PhotoElement => ({
+    id: 'element-' + ++n, kind: 'photo', name: '照片', image: asset.image, frame: true,
+    ...photoSize(asset.image.width, asset.image.height), ...initialCenter(elements.length + i),
+    zoom: 1, rotation: 0,
+  }))]
 }
