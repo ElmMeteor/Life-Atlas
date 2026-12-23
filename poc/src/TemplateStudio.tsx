@@ -1,7 +1,8 @@
 import { useMemo, useState } from 'react'
 import MultiEditor from './MultiEditor'
 import { localDate } from './templateModel'
-import type { Asset, Palette } from './templateModel'
+import CreationWizard from './customCreation/CreationWizard'
+import type { Asset, Palette, EditorDocument } from './templateModel'
 import type { EditorElement } from './editorModel'
 import { appendBlankPhotos, captureLayout, FIELD_LABELS, generateUnified, materializeLayout, replaceAsset, resetLayout, restoreField, UNIFIED_TEMPLATES, updateField } from './unifiedModel'
 import type { Project, RecordField } from './unifiedModel'
@@ -14,7 +15,22 @@ export default function TemplateStudio() {
   }))
   const [templateId, setTemplateId] = useState(UNIFIED_TEMPLATES[0].id)
   const [epoch, setEpoch] = useState(0)
-  const template = UNIFIED_TEMPLATES.find(t => t.id === templateId) ?? UNIFIED_TEMPLATES[0]
+  const [wizard,setWizard] = useState(false)
+  const [custom,setCustom] = useState<EditorDocument>()
+  const template = useMemo(()=>{
+    const current = UNIFIED_TEMPLATES.find(t=>t.id===templateId) ?? UNIFIED_TEMPLATES[0]
+    return templateId==='blank' && custom
+      ? {...current,width:custom.width,height:custom.height,palette:custom.palette}
+      : current
+  },[templateId,custom])
+  function finishWizard(result: EditorDocument) {
+    if (custom && !window.confirm('替换现有自定义画布？原自定义排版将丢失。')) return
+    setCustom(result)
+    setProject(old=>({...old,layouts:{...old.layouts,blank:captureLayout({...result,elements:[]},result.elements)}}))
+    setTemplateId('blank')
+    setEpoch(n=>n+1)
+    setWizard(false)
+  }
   const { content, layouts } = project
   const layout = layouts[templateId]
   const generated = useMemo(() => generateUnified(content, template), [content, template])
@@ -67,12 +83,21 @@ export default function TemplateStudio() {
     setEpoch(n => n + 1)
   }
   function reset() {
+    if (templateId==='blank' && custom) {
+      if (window.confirm('恢复创建时的自定义画布？后续修改将丢失。')) {
+        setProject(old=>({...old,layouts:{...old.layouts,blank:captureLayout({...custom,elements:[]},custom.elements)}}))
+        setEpoch(n=>n+1)
+      }
+      return
+    }
     if (!window.confirm('复位当前模板？共享内容及其他模板不受影响；当前模板的独立新增元素也将清除。')) return
     setProject(old => ({ ...old, layouts: resetLayout(old.layouts, templateId) }))
     setEpoch(n => n + 1)
   }
 
-  return <MultiEditor key={templateId + ':' + epoch} unified={{
+  return <>
+    {wizard && <CreationWizard content={content} cancel={()=>setWizard(false)} finish={finishWizard}/>}
+    <MultiEditor key={templateId + ':' + epoch} unified={{
     defaults: generated.document.elements, rollback: () => setProject(project),
     document: doc, templateName: template.name,
     onElements, onPalette, onField, onAssets, onReplace,
@@ -80,11 +105,14 @@ export default function TemplateStudio() {
     templateTools: <>
       <div className="template-options">{UNIFIED_TEMPLATES.map(t => <button type="button" key={t.id}
         className={templateId === t.id ? 'template-option active' : 'template-option secondary'}
-        aria-pressed={templateId === t.id} onClick={() => setTemplateId(t.id)}>
+        aria-pressed={templateId === t.id} onClick={() => t.id==='blank' && !custom ? setWizard(true) : setTemplateId(t.id)}>
         <span className={'template-mini ' + t.id} aria-hidden="true"><i /><i /><i /></span>
         <span><strong>{t.name}{layouts[t.id] ? ' · 已调整' : ''}</strong><small>{t.description}</small></span>
       </button>)}</div>
-      <p className="muted">内容跨模板共享，手动布局各自保存；无需进入另一编辑页面。</p>
+      {templateId==='blank' ? <>
+        <button className="secondary" onClick={()=>setWizard(true)}>重新创建</button>
+        <p className="muted">自定义排版独立保存，可使用已有素材。</p>
+      </> : <p className="muted">普通模板共享内容，各自保留排版。</p>}
       {layout && <button type="button" className="secondary" onClick={reset}>模板复位</button>}
     </>,
     photoTools: <>
@@ -106,4 +134,5 @@ export default function TemplateStudio() {
         }))}>恢复{FIELD_LABELS[field]}元素</button>)}
     </>,
   }} />
+  </>
 }

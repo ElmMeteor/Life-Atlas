@@ -17,12 +17,7 @@ import type { Asset, EditorDocument, Palette } from './templateModel'
 import { boundField, boundPhoto, FIELD_LABELS } from './unifiedModel'
 import type { RecordField } from './unifiedModel'
 
-const PALETTES = [
-  { name: '暖白', bg: '#f8f4ea', fg: '#303d36' },
-  { name: '复古', bg: '#e8d7b7', fg: '#543b28' },
-  { name: '深色', bg: '#202c30', fg: '#f3e4c4' },
-  { name: '海蓝', bg: '#dcebf0', fg: '#264b5c' },
-]
+import { PALETTES } from './palettes'
 const TOOLS = [
   { id: 'photo', label: '照片' },
   { id: 'text', label: '文字' },
@@ -448,7 +443,7 @@ export default function MultiEditor({ initialDocument, onReturn, unified }: Prop
     <main className={focused ? 'studio multi-studio multi-focused' : 'studio multi-studio'} ref={studioRef}>
       <header className="topbar">
         <div><span className="eyebrow">LIFE ATLAS / EDITOR PROTOTYPE</span><h1>我的生活图鉴</h1></div>
-        {onReturn && !focused ? <button type="button" disabled={loading || busy} onClick={() => onReturn({ width: WIDTH, height: HEIGHT, palette, elements })}>保存并返回</button> : <span className="tag">{unified ? '统一编辑 · PoC-03E' : onReturn ? '模板自由调整 · PoC-03C' : '多图层 · PoC-02C'}</span>}
+        {onReturn && !focused ? <button type="button" disabled={loading || busy} onClick={() => onReturn({ width: WIDTH, height: HEIGHT, palette, elements })}>保存并返回</button> : <span className="tag">{unified ? '统一编辑 · PoC-03F' : onReturn ? '模板自由调整 · PoC-03C' : '多图层 · PoC-02C'}</span>}
       </header>
       <div className="workspace">
         <section className="preview-panel" aria-label="作品预览">
@@ -472,7 +467,7 @@ export default function MultiEditor({ initialDocument, onReturn, unified }: Prop
           <p className="muted">双击元素或从图层列表选择进入焦点编辑；单指移动，双指缩放，旋转用滑块。点击完成退出焦点。</p>
         </section>
         <section className="controls" aria-label="编辑工具">
-          <div className="panel-head"><h2>编辑作品</h2><span>{unified ? '03E' : '02C'}</span></div>
+          <div className="panel-head"><h2>编辑作品</h2><span>{unified ? '03F' : '02C'}</span></div>
           <div className="multi-focus-bar">
             <span>{focused && selected ? '正在编辑：' + layerLabel(selected) : selected ? '已选中：' + layerLabel(selected) : '双击元素进入焦点编辑'}</span>
             {focused ? <><button type="button" className="secondary" disabled={loading || busy} onClick={cancelFocus}>取消编辑</button>

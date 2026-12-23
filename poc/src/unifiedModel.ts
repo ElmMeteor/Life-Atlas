@@ -26,7 +26,7 @@ export const UNIFIED_TEMPLATES: Template[] = TEMPLATES.map(t => ({
   ]),
 }))
 UNIFIED_TEMPLATES.push({
-  id: 'blank', name: '空白画布', description: '竖版 · 从零自由创作', width: 560, height: 760,
+  id: 'blank', name: '自定义创作', description: '分步排版或空白画布', width: 560, height: 760,
   palette: { name: '暖白', bg: '#f7f3e9', fg: '#344b41' }, photoLayouts: [], textSlots: [],
 })
 
