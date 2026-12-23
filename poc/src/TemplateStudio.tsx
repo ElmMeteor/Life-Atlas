@@ -73,6 +73,7 @@ export default function TemplateStudio() {
   }
 
   return <MultiEditor key={templateId + ':' + epoch} unified={{
+    defaults: generated.document.elements, rollback: () => setProject(project),
     document: doc, templateName: template.name,
     onElements, onPalette, onField, onAssets, onReplace,
     fieldValue: field => content[field],

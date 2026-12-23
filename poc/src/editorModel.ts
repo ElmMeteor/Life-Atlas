@@ -2,7 +2,7 @@
 import { hitsPhoto, pointerDistance } from './photoGesture.ts'
 import type { Point, Pose } from './photoGesture.ts'
 
-type BaseElement = Pose & { id: string; name: string; width: number; height: number; sourceKey?: string }
+type BaseElement = Pose & { origin?: Point; id: string; name: string; width: number; height: number; sourceKey?: string }
 export type PhotoElement = BaseElement & { kind: 'photo'; image: HTMLImageElement | HTMLCanvasElement; frame: boolean }
 export type TextElement = BaseElement & { kind: 'text'; text: string; fontSize?: number; fontStyle?: string; align?: 'left' | 'center' | 'right'; color?: string }
 export type EditorElement = PhotoElement | TextElement
@@ -27,12 +27,12 @@ export function reorderElement(items: EditorElement[], id: string, action: Order
 }
 
 export function patchPose(items: EditorElement[], id: string, patch: Partial<Pose>): EditorElement[] {
-  return items.map(item => item.id === id ? { ...item, ...patch } : item)
+  return items.map(item => item.id === id ? { ...item, ...(!item.sourceKey && !item.origin ? { origin: { x: item.x, y: item.y } } : {}), ...patch } : item)
 }
 
 // 复制仅创建新的元素实例；照片复用同一只读位图，不重复解码。
 export function copyElement(item: EditorElement, id: string): EditorElement {
-  return { ...item, id, sourceKey: undefined, name: item.name + ' 副本', x: item.x + 20, y: item.y + 20 }
+  return { ...item, origin: undefined, id, sourceKey: undefined, name: item.name + ' 副本', x: item.x + 20, y: item.y + 20 }
 }
 
 export function removeElement(items: EditorElement[], id: string): EditorElement[] {
@@ -117,4 +117,13 @@ export function freePinchZoom(startZoom: number, startDistance: number, a: Point
 export function normalizeRotation(value: number, fallback = 0): number {
   if (!Number.isFinite(value)) return fallback
   return ((value % 360) + 360) % 360
+}
+
+export function resetPosition(items: EditorElement[], id: string, defaults: EditorElement[], width: number, height: number) {
+  const item = items.find(e => e.id === id)
+  if (!item) return items
+  const point = item.sourceKey ? defaults.find(e => e.sourceKey === item.sourceKey) : item.origin ?? item
+  if (!point || point.x < 0 || point.y < 0 || point.x > width || point.y > height)
+    return recoverCenter(items, id, width, height)
+  return patchPose(items, id, { x: point.x, y: point.y })
 }

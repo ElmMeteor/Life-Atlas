@@ -4,7 +4,7 @@ import type Konva from 'konva'
 import { Stage } from 'react-konva'
 import { movePhoto, pointerDistance } from './photoGesture'
 import type { Point, Pose } from './photoGesture'
-import { copyElement, freePinchZoom, hitElement, initialCenter, isDoubleTap, isTapMovement, layerLabel, normalizeRotation, patchPose, photoSize, recoverCenter, removeElement, reorderElement, safeZoom, withFullOpacity } from './editorModel'
+import { copyElement, freePinchZoom, hitElement, initialCenter, isDoubleTap, isTapMovement, layerLabel, normalizeRotation, patchPose, photoSize, resetPosition, removeElement, reorderElement, safeZoom, withFullOpacity } from './editorModel'
 import type { EditorElement, OrderAction, PhotoElement, Tap, TextElement } from './editorModel'
 import { ExportPreview } from './ExportPreview'
 import type { ExportResult } from './ExportPreview'
@@ -33,6 +33,8 @@ const TOOLS = [
 type Tool = (typeof TOOLS)[number]['id'] | 'template'
 
 type UnifiedControls = {
+  defaults: EditorElement[]
+  rollback: () => void
   document: EditorDocument
   templateName: string
   templateTools: ReactNode
@@ -144,8 +146,23 @@ export default function MultiEditor({ initialDocument, onReturn, unified }: Prop
   }, [])
 
   // 只允许普通模式进入焦点；编辑中不能通过其他入口切换目标。
+  // 编辑期间使用不可变数据，快照只保留引用，不再解码照片。
+  const undoFocus = useRef<(() => void) | null>(null)
+  function beginFocus() {
+    const restore = unified?.rollback ?? (() => setLocalElements(localElements))
+    undoFocus.current = () => {
+      restore()
+      setSelectedId(selectedId)
+    }
+  }
+  function cancelFocus() {
+    undoFocus.current?.()
+    finishFocus()
+    setStatus('已取消本次编辑。')
+  }
   function choose(id: string | null) {
     if (focusId) return
+    if (id) beginFocus()
     clearGesture()
     setSelectedId(id)
     setFocusId(id)
@@ -153,15 +170,16 @@ export default function MultiEditor({ initialDocument, onReturn, unified }: Prop
   }
 
   function finishFocus() {
+    undoFocus.current = null
     clearGesture()
     setFocusId(null)
   }
 
-  function restoreCenter() {
+  function restorePosition() {
     if (!focusId) return
     clearGesture()
-    setElements(old => recoverCenter(old, focusId, WIDTH, HEIGHT))
-    setStatus('已将选中元素恢复至画布中心，大小、角度及层级保持不变。')
+    setElements(old => resetPosition(old, focusId, unified?.defaults ?? [], WIDTH, HEIGHT))
+    setStatus('已复位位置，大小、角度及层级保持不变。')
   }
 
   async function importPhotos(event: ChangeEvent<HTMLInputElement>) {
@@ -209,6 +227,7 @@ export default function MultiEditor({ initialDocument, onReturn, unified }: Prop
     if (focusId) return
     clearGesture()
     const id = newId()
+    beginFocus()
     const item: TextElement = { id, kind: 'text', name: '文字 ' + idSequence.current, text: '请输入文字',
       ...centerFor(elements.length), width: 280, height: 96, zoom: 1, rotation: 0 }
     setElements(old => [...old, item])
@@ -282,6 +301,8 @@ export default function MultiEditor({ initialDocument, onReturn, unified }: Prop
   function remove() {
     if (!focused || !selected) return
     clearGesture()
+    if (!window.confirm('删除此元素并结束本次编辑？')) return
+    undoFocus.current = null
     const rest = removeElement(elements, selected.id)
     setElements(() => rest)
     setSelectedId(rest[Math.min(selectedIndex, rest.length - 1)]?.id ?? null)
@@ -427,7 +448,7 @@ export default function MultiEditor({ initialDocument, onReturn, unified }: Prop
     <main className={focused ? 'studio multi-studio multi-focused' : 'studio multi-studio'} ref={studioRef}>
       <header className="topbar">
         <div><span className="eyebrow">LIFE ATLAS / EDITOR PROTOTYPE</span><h1>我的生活图鉴</h1></div>
-        {onReturn && !focused ? <button type="button" disabled={loading || busy} onClick={() => onReturn({ width: WIDTH, height: HEIGHT, palette, elements })}>保存并返回</button> : <span className="tag">{unified ? '统一编辑 · PoC-03D' : onReturn ? '模板自由调整 · PoC-03C' : '多图层 · PoC-02C'}</span>}
+        {onReturn && !focused ? <button type="button" disabled={loading || busy} onClick={() => onReturn({ width: WIDTH, height: HEIGHT, palette, elements })}>保存并返回</button> : <span className="tag">{unified ? '统一编辑 · PoC-03E' : onReturn ? '模板自由调整 · PoC-03C' : '多图层 · PoC-02C'}</span>}
       </header>
       <div className="workspace">
         <section className="preview-panel" aria-label="作品预览">
@@ -451,10 +472,11 @@ export default function MultiEditor({ initialDocument, onReturn, unified }: Prop
           <p className="muted">双击元素或从图层列表选择进入焦点编辑；单指移动，双指缩放，旋转用滑块。点击完成退出焦点。</p>
         </section>
         <section className="controls" aria-label="编辑工具">
-          <div className="panel-head"><h2>编辑作品</h2><span>{unified ? '03D' : '02C'}</span></div>
+          <div className="panel-head"><h2>编辑作品</h2><span>{unified ? '03E' : '02C'}</span></div>
           <div className="multi-focus-bar">
             <span>{focused && selected ? '正在编辑：' + layerLabel(selected) : selected ? '已选中：' + layerLabel(selected) : '双击元素进入焦点编辑'}</span>
-            {focused ? <button type="button" disabled={loading || busy} onClick={finishFocus}>完成编辑</button> :
+            {focused ? <><button type="button" className="secondary" disabled={loading || busy} onClick={cancelFocus}>取消编辑</button>
+              <button type="button" disabled={loading || busy} onClick={finishFocus}>完成编辑</button></> :
               <button type="button" className="secondary" disabled={!selected || loading || busy} onClick={() => choose(selectedId)}>进入编辑</button>}
           </div>
           <fieldset className="tool-content" disabled={loading || busy}>
@@ -469,7 +491,7 @@ export default function MultiEditor({ initialDocument, onReturn, unified }: Prop
                   <label className="inline"><input type="checkbox" checked={selected.frame}
                     onChange={e => changeFrame(e.target.checked)} /> 白色相框</label>
                 </>}
-                <button type="button" className="secondary" onClick={restoreCenter}>恢复至画布中心</button>
+                <button type="button" className="secondary" onClick={restorePosition}>位置复位</button>
                 <label>元素缩放 <span className="value">{Number((selected.zoom * 100).toPrecision(4))}%</span></label>
                 <div className="multi-three">
                   <button type="button" className="secondary" onClick={() => updateSelectedPose({ zoom: selected.zoom / 1.25 })}>缩小</button>
