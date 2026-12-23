@@ -62,7 +62,7 @@ export default function TemplateStudio() {
       const base = generateUnified(old.content, template).document
       const previous = old.layouts[templateId]
       const elements = appendBlankPhotos(materializeLayout(base, previous).elements, assets)
-      return { ...next, layouts: { ...old.layouts, [templateId]: captureLayout(base, elements, previous) } }
+      return { ...old, layouts: { ...old.layouts, [templateId]: captureLayout(base, elements, previous) } }
     })
   }
   function onReplace(index: number, asset: Asset) {
@@ -123,7 +123,7 @@ export default function TemplateStudio() {
           <button type="button" className="secondary" disabled={i === 0} onClick={() => moveAsset(i, -1)}>↑</button>
           <button type="button" className="secondary" disabled={i === content.photos.length - 1} onClick={() => moveAsset(i, 1)}>↓</button>
         </>}
-        <button type="button" className="secondary" onClick={() => removeAsset(asset.id)}>移除</button>
+        {templateId !== 'blank' && <button type="button" className="secondary" onClick={() => removeAsset(asset.id)}>移除</button>}
       </div>)}
     </>,
     fieldTools: <>

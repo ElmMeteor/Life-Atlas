@@ -20,3 +20,6 @@
 .la-preview .konvajs-content { box-shadow:0 2px 10px #1c322621 }
 .la-wizard input,.la-wizard textarea { font-size:16px }
 .la-wizard [role=alert] { color:#953622 }
+.la-wizard > section > .file-button { display:block; margin:5px; min-height:44px; overflow:hidden }
+.la-wizard > section > .file-button input { height:100% }
+.la-wizard .text-entry { margin-bottom:10px }
