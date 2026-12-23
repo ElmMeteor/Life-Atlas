@@ -27,7 +27,7 @@ export function reorderElement(items: EditorElement[], id: string, action: Order
 }
 
 export function patchPose(items: EditorElement[], id: string, patch: Partial<Pose>): EditorElement[] {
-  return items.map(item => item.id === id ? { ...item, ...(!item.sourceKey && !item.origin ? { origin: { x: item.x, y: item.y } } : {}), ...patch } : item)
+  return items.map(item => item.id === id ? { ...item, ...patch } : item)
 }
 
 // 复制仅创建新的元素实例；照片复用同一只读位图，不重复解码。
@@ -117,6 +117,12 @@ export function freePinchZoom(startZoom: number, startDistance: number, a: Point
 export function normalizeRotation(value: number, fallback = 0): number {
   if (!Number.isFinite(value)) return fallback
   return ((value % 360) + 360) % 360
+}
+
+export function moveWithOrigin(items: EditorElement[], id: string, point: Point) {
+  return items.map(e => e.id !== id ? e : {
+    ...e, ...point, origin: e.sourceKey ? undefined : e.origin ?? { x: e.x, y: e.y }
+  })
 }
 
 export function resetPosition(items: EditorElement[], id: string, defaults: EditorElement[], width: number, height: number) {

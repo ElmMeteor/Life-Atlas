@@ -4,7 +4,7 @@ import type Konva from 'konva'
 import { Stage } from 'react-konva'
 import { movePhoto, pointerDistance } from './photoGesture'
 import type { Point, Pose } from './photoGesture'
-import { copyElement, freePinchZoom, hitElement, initialCenter, isDoubleTap, isTapMovement, layerLabel, normalizeRotation, patchPose, photoSize, resetPosition, removeElement, reorderElement, safeZoom, withFullOpacity } from './editorModel'
+import { copyElement, freePinchZoom, hitElement, initialCenter, isDoubleTap, isTapMovement, layerLabel, normalizeRotation, moveWithOrigin, patchPose, photoSize, resetPosition, removeElement, reorderElement, safeZoom, withFullOpacity } from './editorModel'
 import type { EditorElement, OrderAction, PhotoElement, Tap, TextElement } from './editorModel'
 import { ExportPreview } from './ExportPreview'
 import type { ExportResult } from './ExportPreview'
@@ -375,7 +375,7 @@ export default function MultiEditor({ initialDocument, onReturn, unified }: Prop
     } else if (points.size === 1 && !pinch.current) {
       active.pose = movePhoto(active.pose, before, after)
       const { x, y } = active.pose
-      setElements(old => patchPose(old, active.id, { x, y }))
+      setElements(old => moveWithOrigin(old, active.id, { x, y }))
     }
     event.preventDefault()
   }
