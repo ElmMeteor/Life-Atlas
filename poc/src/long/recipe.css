@@ -1,0 +1,20 @@
+.recipe { max-width:760px; margin:auto; padding:16px 12px 10vh; }
+.recipe header p,.recipe-meta,.recipe section p { font-size:14px; line-height:1.6; color:#50675f }
+.recipe nav,.recipe-row { display:flex; align-items:center; gap:8px; flex-wrap:wrap }
+.recipe nav { position:sticky; top:0; z-index:3; padding:10px 0; background:#edf0ec; flex-wrap:nowrap }
+.recipe nav select,.recipe-row select { margin:0; width:auto; min-width:0; flex:1; font-size:16px; min-height:44px }
+.recipe button,.recipe .file-button { min-height:44px; white-space:nowrap; padding:10px; font-size:14px }
+.recipe nav button { padding:8px; }
+.recipe fieldset { min-width:0; margin:0; padding:0; border:0 }
+.recipe-meta { padding:6px 0 14px; font-variant-numeric:tabular-nums }
+.recipe article,.recipe section { scroll-margin-top:72px; margin-bottom:16px; background:white; border-radius:12px; overflow:hidden }
+.recipe-paper { background:#fffaf0; }
+.recipe-paper canvas { width:100%; height:auto; display:block }
+.recipe-edit,.recipe section { padding:16px; display:grid; gap:12px; grid-template-columns:minmax(0,1fr) }
+.recipe .file-button { display:inline-block; overflow:hidden }
+.recipe .file-button input { height:100% }
+.recipe.continuous article { border-radius:0; margin:0 }
+.recipe.continuous .recipe-edit { display:none }
+.recipe section { margin-top:18px }
+.recipe [role=status] { position:sticky; bottom:10px; background:#233f34; color:white; padding:12px; border-radius:10px; font-size:14px }
+.recipe .recipe-edit textarea,.recipe .recipe-edit input[type=text] { font-size:16px }
