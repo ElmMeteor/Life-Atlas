@@ -40,7 +40,7 @@ export async function encode(block:Block,scale:number,jpeg:boolean){
       else reject(new Error('编码失败'))
     },type,0.94))
   } catch(err) {
-    throw new Error(stage+'：'+(err instanceof Error?err.name+' '+err.message:String(err)))
+    throw new Error(stage+'：'+(err instanceof Error?err.name+' '+err.message:String(err)),{cause:err})
   } finally {
     canvas.width=canvas.height=1
   }
