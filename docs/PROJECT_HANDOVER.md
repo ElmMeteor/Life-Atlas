@@ -1,10 +1,10 @@
-# Life Atlas｜项目开发交接记录 V1.14
+# Life Atlas｜项目开发交接记录 V1.15
 
 - 日期：2026-12-24（日本时间）
 - 项目：Life Atlas（我的生活图鉴，暂定）
 - 用途：跨对话、跨设备开发接续；本文件是公开版交接记录，不是正式需求规格书或最终架构设计书。
 - 单照片验收基线：PoC-01E-R2，源码提交 [d0126b75](https://github.com/ElmMeteor/Life-Atlas/commit/d0126b75a5b1294c28e20751a16b52c6df369dea)；[构建和部署记录](https://github.com/ElmMeteor/Life-Atlas/actions/runs/49950662183) 的 build、deploy 均 success。
-- **PoC-01 至 PoC-03 均已验收。下一步为 PoC-04 长图技术验证，尚未开始。**
+- **PoC-01 至 PoC-03 均已验收。PoC-04 食谱长图已进入技术验证，待用户验收。**
 - PoC-03 验收基线为 [03F a5192dc](https://github.com/ElmMeteor/Life-Atlas/commit/a5192dc12f167bbd5fff6e41d62e9eab7d32bad7)。
 - PoC-02B 真机通过基线：[02B b0e715b](https://github.com/ElmMeteor/Life-Atlas/commit/b0e715b6004ea4b9ab6c9f653bc6dd72e7e7c93b)，用户 9/9。
 - 模板初版历史源码：[7495f59](https://github.com/ElmMeteor/Life-Atlas/commit/7495f59cb27cfe69f0216fe8a0872200c7313873)，[Actions 49977184694](https://github.com/ElmMeteor/Life-Atlas/actions/runs/49977184694) build/deploy success；初始实现 9ba909ca，ESLint 控制字符规则触发后修正为字符编码判断。
@@ -279,6 +279,15 @@ PoC-02 系列结束，不新增仅针对临时界面和常规配置的 PoC。固
 
 用户确认「PoC-03 我已验收完毕，没有问题」。据此关闭整个阶段。用户确认的是阶段整体结果，未提供分项成绩或设备明细。41/41 为自动化测试结果。模板视觉风格、间距、字体及向导细节留至基本设计。
 
+### PoC-04 食谱长图初版（待用户验收）
+
+[源码 b4b52ad](https://github.com/ElmMeteor/Life-Atlas/commit/b4b52adcfcf034c2ca97ebcdafdf097d0f33b885) · [CI 45/45](https://github.com/ElmMeteor/Life-Atlas/actions/runs/51499102695)。云端 Chrome 实测三步示例 PNG 1440×1658，追加十步后 PNG 1440×6222，3× 触发保护并分页，首张 JPG 2160×3087，均触发下载。未验证 iPhone 真机或多照片峰值内存。
+
+[独立入口](https://elmmeteor.github.io/Life-Atlas/?mode=long)，默认主页保留 03F。poc/src/long 独立按需加载。只验证按顺序排版的步骤，每步可有一张照片。复用手机输入、照片解码与导出预览。没有本地持久化。
+- 逻辑宽 720，浏览器测量换行；相同的行数据用于分段预览、整图、分页。预览仅绘制视口附近片段，原照片工作位图仍占内存。
+- 输出 PNG/JPG 1–3 倍。整图测试保护阈值为 1200 万像素及高 16384 px，非设备实测上限。超限或整图失败可手动逐页输出，每页高不超过 3600 px，优先按步骤拆，再按行拆。显示值为单层 RGBA 估算，非峰值内存。
+- 真机待验收：步骤增删及自动编号、长文换行与输入、照片替换、连续预览与跳转、10 步压力样例、整图和逐页输出、相册与分享。记录设备、倍率、尺寸及异常。PoC-05 尚未开始。
+
 ## 8. 后续路线及阶段出口
 
 | 阶段 | 最小验证 | 状态 |
@@ -288,7 +297,7 @@ PoC-02 系列结束，不新增仅针对临时界面和常规配置的 PoC。固
 | PoC-01 系列 | 单照片、手机手势、保存分享 | 43/43 |
 | PoC-02 / 02B / 02C | 多元素、焦点编辑、图层、自由变换、完整导出 | 02 初版 9/10；02B 9/9；02C 10/10，系列验收完成 |
 | PoC-03 至 03F | 模板、统一编辑、取消与复位、自定义创作 | 2026-12-24 用户验收通过 |
-| PoC-04 | 科普长图、食谱示例、输出尺寸与内存/分页风险 | 未开始 |
+| PoC-04 | 科普长图、食谱示例、输出尺寸与内存/分页风险 | 已实现初版，待验收 |
 | PoC-05 | IndexedDB 作品及素材保存、关闭重开恢复 | 未开始 |
 | PoC-06 | 独立备份、干净环境恢复、损坏包保护 | 未开始 |
 | PoC-07 | 安装缓存后断网冷启动、编辑、保存、导出 | 未开始 |
@@ -313,4 +322,4 @@ PoC-02 系列结束，不新增仅针对临时界面和常规配置的 PoC。固
 - IndexedDB：https://developer.mozilla.org/en-US/docs/Web/API/IndexedDB_API
 - Capacitor：https://capacitorjs.com/docs/getting-started/environment-setup
 
-维护本文件固定路径，每次更新版本、日期、代码基线、用户测试证据、问题、后续断点；以 Git 历史保存旧版本。不上传私人原始资料。V1.14 记录 PoC-03 整体验收及 PoC-04 接续范围。
+维护本文件固定路径，每次更新版本、日期、代码基线、用户测试证据、问题、后续断点；以 Git 历史保存旧版本。不上传私人原始资料。V1.15 记录长图原型及待测范围。
