@@ -3,9 +3,10 @@ import { TextEntry } from '../TextEntry'
 import { ExportPreview } from '../ExportPreview'
 import type { ExportResult } from '../ExportPreview'
 import { downloadImage, isMobileExport, loadPhoto } from '../imageIO'
-import { layout, split, fits, width } from './layout'
+import { layout, split, fits, width, paginate, pageRange, warning } from './layout'
 import type { Block, Step } from './layout'
 import { draw, measure, encode } from './render'
+import { archive } from './archive'
 import './recipe.css'
 
 function Slice({block}:{block:Block}){
@@ -33,18 +34,23 @@ export default function LongRecipe(){
   const [busy,setBusy]=useState(false)
   const [message,setMessage]=useState('')
   const [result,setResult]=useState<ExportResult>()
-  const [fallback,setFallback]=useState(false)
+  const [batch,setBatch]=useState<File[]>([])
+  const [diagnostic,setDiagnostic]=useState('')
   const [page,setPage]=useState(0)
   const blocks=useMemo(()=>layout(title,ingredients,steps,measure),[title,ingredients,steps])
   const height=blocks.reduce((n,b)=>n+b.height,0)
-  const pages=useMemo(()=>split(blocks,Math.floor(3600/scale)),[blocks,scale])
+  const pages=useMemo(()=>paginate(blocks,scale),[blocks,scale])
   const index=Math.min(page,pages.length-1)
-  const canExport=fits(height,scale) && !fallback
+  const canExport=fits(height,scale)
+  const warnings=pages.map(b=>warning(b,scale,!!ingredients))
+  const blocked=warnings.findIndex(Boolean)
+  const range=(i:number)=>'第'+(i+1)+'页（'+pageRange(pages[i],!!ingredients)+'）'
   useEffect(()=>()=>{if(result) URL.revokeObjectURL(result.url)},[result])
   function changed(){
     setMessage('')
     setPage(0)
-    setFallback(false)
+    setBatch([])
+    setDiagnostic('')
   }
   function jump(id:string){
     requestAnimationFrame(()=>document.getElementById('recipe-'+id)?.scrollIntoView({block:'start'}))
@@ -66,25 +72,75 @@ export default function LongRecipe(){
     catch{setMessage('照片读取失败，请换一张图片。')}
     finally{setBusy(false)}
   }
-  async function save(single:boolean){
-    if(busy || (single && !canExport)) return
+  async function save(mode:'full'|'page'|'all'){
+    const single=mode==='full'
+    const all=mode==='all'
+    if(busy || (single?!canExport:all?blocked>=0:!!warnings[index])) return
     setBusy(true)
-    setMessage('正在生成图片…')
-    const block=single?{id:'all',height,rows:blocks.flatMap(b=>b.rows)}:pages[index]
+    setBatch([])
+    setDiagnostic('')
+    let stage='准备'
     try{
-      const blob=await encode(block,scale,jpeg)
-      const suffix=single?'full':'page-'+(index+1)+'-of-'+pages.length
-      const file=new File([blob],'recipe-'+suffix+(jpeg?'.jpg':'.png'),{type:blob.type})
-      if(isMobileExport()) setResult({file,url:URL.createObjectURL(file),width:width*scale,height:block.height*scale})
-      else downloadImage(file)
-      setMessage('已生成 '+file.name+' · '+width*scale+' × '+block.height*scale+' px')
-    }catch{
-      if(single) setFallback(true)
-      setMessage(single?'整图生成失败，请逐页导出。':'分页生成失败，请降低倍率或减少照片。')
+      const files:File[]=[]
+      const start=all?0:index
+      const end=all?pages.length:start+1
+      for(let i=start;i<end;i++){
+        const block=single?{id:'all',height,rows:blocks.flatMap(b=>b.rows)}:pages[i]
+        const label=single?'整图':range(i)
+        stage=label+' · '+width*scale+' × '+block.height*scale
+        setMessage(all?'正在生成 '+(i+1)+' / '+pages.length+' 页':'正在生成图片…')
+        const blob=await encode(block,scale,jpeg)
+        stage=label+' · 创建文件'
+        const suffix=single?'full':'page-'+String(i+1).padStart(3,'0')+'-of-'+pages.length
+        const file=new File([blob],'recipe-'+suffix+(jpeg?'.jpg':'.png'),{type:blob.type})
+        if(all){
+          files.push(file)
+          continue
+        }
+        stage=label+' · 打开预览或下载'
+        if(isMobileExport()) setResult({file,url:URL.createObjectURL(file),width:width*scale,height:block.height*scale})
+        else downloadImage(file)
+        setMessage('已生成'+label)
+      }
+      if(all){
+        if(isMobileExport()){
+          setBatch(files)
+          setMessage('已生成 '+files.length+' 页，请选择保存方式。')
+        }else{
+          stage='打包 ZIP'
+          downloadImage(await archive(files))
+          setMessage('已生成 ZIP，共 '+files.length+' 页。')
+        }
+      }
+    }catch(error){
+      const reason=error instanceof Error?error.name+' '+error.message:String(error)
+      setDiagnostic(stage+' · '+reason)
+      setMessage(stage+'失败：'+reason)
     }finally{setBusy(false)}
   }
+  async function shareBatch(){
+    setBusy(true)
+    try{
+      if(!navigator.canShare?.({files:batch})) {
+        setMessage('当前设备不支持这组图片分享，可保存 ZIP 或逐页导出。')
+        return
+      }
+      await navigator.share({files:batch})
+      setMessage('分享菜单已关闭，请确认保存结果。')
+    }catch(e){
+      setMessage(e instanceof Error && e.name==='AbortError'?'已取消分享。':'分享未完成，可保存 ZIP 或逐页导出。')
+    }finally{setBusy(false)}
+  }
+  async function zipBatch(){
+    setBusy(true)
+    try{
+      downloadImage(await archive(batch))
+      setMessage('已请求下载 ZIP，请在文件中确认。')
+    }catch{setMessage('ZIP 打包失败，请逐页导出。')}
+    finally{setBusy(false)}
+  }
   return <main className={preview?"recipe continuous":"recipe"}>
-    <header><span>Life Atlas · PoC-04</span><h1>食谱长图</h1>
+    <header><span>Life Atlas · PoC-04B</span><h1>食谱长图</h1>
       <p>示例可编辑。仅在本页临时保存，刷新或关闭前请导出。</p></header>
     <nav>
       <select aria-label="跳至步骤" value="" onChange={e=>jump(e.target.value)}>
@@ -95,7 +151,6 @@ export default function LongRecipe(){
       <button onClick={()=>{setPreview(!preview);jump('intro')}}>{preview?'编辑':'预览'}</button>
       <button onClick={()=>jump('output')}>导出</button>
     </nav>
-    <div className="recipe-meta">{width} × {height} · {scale}× 输出 {width*scale} × {height*scale} px</div>
     <fieldset disabled={busy}>
       {blocks.map((block,i)=>{
         const step=steps[i-1]
@@ -134,20 +189,33 @@ export default function LongRecipe(){
         <h2>长图导出</h2>
         <div className="recipe-row">
           <select aria-label="输出倍率" value={scale} onChange={e=>{changed();setScale(Number(e.target.value))}}>
-            {[1,2,3].map(n=><option key={n} value={n}>{n}× · 宽 {width*n} px</option>)}
+            {[1,2,3].map(n=><option key={n} value={n}>{['标准','高清','超清'][n-1]}（{n}×）</option>)}
           </select>
           <select aria-label="图片格式" value={Number(jpeg)} onChange={e=>{changed();setJpeg(e.target.value==='1')}}>
             <option value="0">PNG</option><option value="1">JPG</option>
           </select>
         </div>
-        <p>{width*scale} × {height*scale} px · 整图单层像素约 {(width*height*scale*scale*4/1048576).toFixed(1)} MiB</p>
-        {canExport?<button onClick={()=>save(true)}>导出整图</button>:<p>{fallback?'当前设备未能生成整图':'超过测试版整图限制'}，请分页导出或降低倍率。</p>}
+        {canExport?<button onClick={()=>save('full')}>导出整图</button>:<p>超过整图限制，请分页导出或降低倍率。</p>}
+        {pages.length>1 && <>
+          <button disabled={blocked>=0} onClick={()=>save('all')}>一键分页导出（共{pages.length}页）</button>
+          {blocked>=0 && <p role="alert">{warnings[blocked]}</p>}
+        </>}
+        {batch.length>0 && <div className="recipe-row">
+          <button onClick={shareBatch}>保存或分享全部 {batch.length} 张</button>
+          <button className="secondary" onClick={zipBatch}>保存 ZIP</button>
+        </div>}
         <div className="recipe-row">
           <select aria-label="选择导出页" value={index} onChange={e=>{setPage(Number(e.target.value));setMessage('')}}>
-            {pages.map((b,i)=><option key={i} value={i}>第 {i+1} / {pages.length} 页 · 高 {b.height*scale} px</option>)}
+            {pages.map((_,i)=><option key={i} value={i}>{range(i)}</option>)}
           </select>
-          <button onClick={()=>save(false)}>导出本页</button>
+          <button disabled={!!warnings[index]} onClick={()=>save('page')}>导出本页</button>
         </div>
+        {warnings[index] && (pages.length===1 || index!==blocked) && <p role="alert">{warnings[index]}</p>}
+        <details><summary>技术信息</summary>
+          <p>整图 {width*scale} × {height*scale} px · 单层约 {(width*height*scale*scale*4/1048576).toFixed(1)} MiB</p>
+          <p>当前页 {width*scale} × {pages[index].height*scale} px</p>
+          {diagnostic && <p>{diagnostic}</p>}
+        </details>
         <button className="secondary" onClick={()=>add(steps.length,10)}>测试用 · 追加 10 步示例</button>
       </section>
     </fieldset>

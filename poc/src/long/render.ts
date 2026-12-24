@@ -29,15 +29,18 @@ export function draw(canvas:HTMLCanvasElement,block:Block,scale:number){
 }
 export async function encode(block:Block,scale:number,jpeg:boolean){
   const canvas=document.createElement('canvas')
+  let stage='画布绘制'
   try{
     draw(canvas,block,scale)
-    const ctx=canvas.getContext('2d')
-    if(!ctx || ctx.getImageData(0,canvas.height-1,1,1).data[3]!==255) throw new Error('画布不可用')
+    // 无须回读单个像素。直接检查实际编码结果。
+    stage='图片编码'
     const type=jpeg?'image/jpeg':'image/png'
     return await new Promise<Blob>((resolve,reject)=>canvas.toBlob(blob=>{
       if(blob?.size) resolve(blob)
       else reject(new Error('编码失败'))
     },type,0.94))
+  } catch(err) {
+    throw new Error(stage+'：'+(err instanceof Error?err.name+' '+err.message:String(err)))
   } finally {
     canvas.width=canvas.height=1
   }

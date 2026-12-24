@@ -42,7 +42,7 @@ export function layout(title:string, ingredients:string, steps:Step[], measure:M
   ]
 }
 
-// 优先整步分页；单步过长时按行切分。保留块 ID 供滚动定位。
+// 仅供连续预览分片，分片边界不能作为导出分页依据。
 export function split(blocks:Block[],limit:number):Block[] {
   const pages:Block[]=[]
   let page:Block={id:'',height:0,rows:[]}
@@ -80,4 +80,32 @@ export function split(blocks:Block[],limit:number):Block[] {
 
 export function fits(height:number,scale:number) {
   return height*scale<=16384 && width*height*scale*scale<=12000000
+}
+
+// 导出以完整步骤为单位。3600 是建议高度，超长步骤独占一页。
+export type RecipePage = Block & { first:number; last:number }
+export function paginate(blocks:Block[],scale:number) {
+  const pages:RecipePage[]=[]
+  blocks.forEach((block,i)=>{
+    const prior=pages[pages.length-1]
+    if(!prior || (prior.height+block.height)*scale>3600){
+      pages.push({...block, rows:[...block.rows],first:i,last:i})
+    }else{
+      prior.height+=block.height
+      prior.last=i
+      for(const row of block.rows) prior.rows.push(row)
+    }
+  })
+  return pages
+}
+export function pageRange({first,last}:RecipePage, hasIngredients:boolean){
+  const intro=hasIngredients?'标题、食材':'标题'
+  if(!last) return intro
+  const start=Math.max(first,1)
+  return (first===0?intro+'、':'')+'第'+start+(start===last?'':'～'+last)+'步'
+}
+export function warning(page:RecipePage,scale:number,hasIngredients:boolean) {
+  if(fits(page.height,scale)) return ''
+  const lower=[3,2,1].find(n=>n<scale && fits(page.height,n))
+  return pageRange(page,hasIngredients)+'超过单页限制，'+(lower?'请切换至 '+lower+'× 后重新导出。':'请手动拆分或缩短内容。')
 }

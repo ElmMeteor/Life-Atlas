@@ -18,3 +18,9 @@
 .recipe section { margin-top:18px }
 .recipe [role=status] { position:sticky; bottom:10px; background:#233f34; color:white; padding:12px; border-radius:10px; font-size:14px }
 .recipe .recipe-edit textarea,.recipe .recipe-edit input[type=text] { font-size:16px }
+
+.recipe details { font-size:14px; overflow-wrap:anywhere }
+.recipe summary { cursor:pointer; padding:10px 0 }
+.recipe [role=status] { overflow-wrap:anywhere; pointer-events:none }
+.recipe [role=alert] { color:#943b26 }
+.recipe select[aria-label="选择导出页"] { flex-basis:100% }
